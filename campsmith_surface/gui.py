@@ -684,9 +684,10 @@ def register_commands():
     Gui.addCommand("CampsmithSurface_Mirror", EditCommand("Mirror"))
     Gui.addCommand("CampsmithSurface_Fillet", EditCommand("Fillet"))
 
-    from .reflection_view_gui import DisplayModeCommand
+    from .reflection_view_gui import DisplayModeCommand, ViewSettingsCommand
     for name,mode in (("StandardView","Standard View"),("ReflectionView","Reflection View"),("ZebraView","Zebra View")):
         Gui.addCommand("CampsmithSurface_"+name, DisplayModeCommand(mode))
+    Gui.addCommand("CampsmithSurface_ViewSettings", ViewSettingsCommand())
 
     from .geometry_check_gui import GeometryCheckCommand
     Gui.addCommand("CampsmithSurface_GeometryCheck", GeometryCheckCommand())

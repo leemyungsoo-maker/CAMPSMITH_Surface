@@ -9,7 +9,7 @@ from pathlib import Path
 import struct
 import zlib
 
-SIZE = 512
+SIZE = 2048
 OUT = Path(__file__).resolve().parents[1] / "campsmith_surface" / "textures"
 
 

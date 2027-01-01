@@ -16,7 +16,7 @@ class CampsmithSurfaceWorkbench(Workbench):
         curves = ["CampsmithSurface_Sketch", "CampsmithSurface_BlendCurve", "CampsmithSurface_ProjectedCurve"]
         create = ["CampsmithSurface_Loft", "CampsmithSurface_Extrude", "CampsmithSurface_Sweep", "CampsmithSurface_Revolve", "CampsmithSurface_Patch", "CampsmithSurface_Boundary"]
         edit = ["CampsmithSurface_Stitch", "CampsmithSurface_Unstitch", "CampsmithSurface_Trim", "Part_Offset", "Part_Thickness", "CampsmithSurface_Mirror", "CampsmithSurface_Fillet", "CampsmithSurface_GeometryCheck"]
-        display = ["CampsmithSurface_StandardView", "CampsmithSurface_ReflectionView", "CampsmithSurface_ZebraView"]
+        display = ["CampsmithSurface_StandardView", "CampsmithSurface_ReflectionView", "CampsmithSurface_ZebraView", "CampsmithSurface_ViewSettings"]
         self.appendToolbar("Campsmith Create Curve", curves)
         self.appendToolbar("Campsmith Create Surface", create)
         self.appendToolbar("Campsmith Edit Surface", edit)
