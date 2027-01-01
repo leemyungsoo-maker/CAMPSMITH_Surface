@@ -285,6 +285,9 @@ def constrained_filling(wire,edges,supports,orders,internal=()):
     if internal and not any(orders):
         exact=_elliptic_bowl(edges,internal)
         if exact is not None:return exact
+        from .curve_network import elliptic_network
+        network=elliptic_network(edges,internal)
+        if network is not None:return network
     # Rebind every non-G0 constraint to the *actual* support face edge.
     # Do not invoke MakeFilling with mismatched edge/face topology.
     bound=[]

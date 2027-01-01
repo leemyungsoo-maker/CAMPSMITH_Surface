@@ -11,7 +11,7 @@ class CampsmithSurfaceWorkbench(Workbench):
         from campsmith_surface import gui
         gui.register_commands()
         curves = ["CampsmithSurface_Sketch", "CampsmithSurface_BlendCurve"]
-        create = ["CampsmithSurface_Loft", "CampsmithSurface_Extrude", "CampsmithSurface_Patch", "CampsmithSurface_Boundary"]
+        create = ["CampsmithSurface_Loft", "CampsmithSurface_Extrude", "CampsmithSurface_Sweep", "CampsmithSurface_Revolve", "CampsmithSurface_Patch", "CampsmithSurface_Boundary"]
         edit = ["CampsmithSurface_Stitch", "CampsmithSurface_Mirror", "CampsmithSurface_Fillet"]
         self.appendToolbar("Campsmith Create Curve", curves)
         self.appendToolbar("Campsmith Create Surface", create)

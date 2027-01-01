@@ -5,6 +5,7 @@ import FreeCADGui as Gui
 from .gui import QtWidgets, selected_profiles, subobject_ref, chain_preference
 from .loft import normalize_refs
 from .extrude import create_extrude, planar_profile_edge_names
+from .selection_preview import ChainOverlay,flatten_refs
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 
 
@@ -12,14 +13,14 @@ class ExtrudePanel:
     def __init__(self,obj):
         self.obj,self.doc=obj,obj.Document
         self.refs=[(o,[n for n in ns if n]) for o,ns in obj.Profile]
-        self.finished=False;self.observing=False
+        self.finished=False;self.observing=False;self.overlay=ChainOverlay()
         self.form=QtWidgets.QWidget();self.form.setWindowTitle("Surface Extrude")
         layout=QtWidgets.QVBoxLayout(self.form)
         layout.addWidget(QtWidgets.QLabel("Profile (one planar wire)"))
         self.list=QtWidgets.QListWidget();self.list.setMaximumHeight(100);layout.addWidget(self.list)
         self.chain=QtWidgets.QCheckBox("Chain Selection");self.chain.setChecked(chain_preference())
         self.chain.setToolTip("Select connected edges on the picked profile plane only.")
-        layout.addWidget(self.chain)
+        self.chain.toggled.connect(self.removePreselection);layout.addWidget(self.chain)
         row=QtWidgets.QHBoxLayout()
         for title,fn in (("Add selection",self.add_selection),("Remove",self.remove),("Clear",self.clear)):
             button=QtWidgets.QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
@@ -69,6 +70,10 @@ class ExtrudePanel:
                 existing[1].extend(new);changed|=bool(new)
         if changed:self.sync();self.refresh()
 
+    def setPreselection(self,docname,objname,subname,*_):
+        self.overlay.hover_from(self,docname,objname,subname,planar_profile_edge_names)
+    def removePreselection(self,*_):self.overlay.hover([])
+
     def addSelection(self,docname,objname,subname,point):
         if self.finished or not self.chain.isChecked() or docname!=self.doc.Name:return
         source=self.doc.getObject(objname)
@@ -90,6 +95,7 @@ class ExtrudePanel:
         self.refs=[];self.sync();self.refresh()
 
     def refresh(self,*_):
+        self.overlay.selected(flatten_refs(self.refs))
         enabled=abs(self.taper.value())>1e-8
         self.fillet.setEnabled(enabled);self.radius.setEnabled(enabled and self.fillet.isChecked())
         self.obj.Profile=normalize_refs(self.refs)
@@ -102,6 +108,7 @@ class ExtrudePanel:
                             if self.valid else self.obj.StatusMessage or "Select a planar profile.")
 
     def cleanup(self):
+        self.overlay.close()
         if self.observing:
             try:Gui.Selection.removeObserver(self)
             except Exception:pass

@@ -3,6 +3,7 @@
 import FreeCAD as App
 import FreeCADGui as Gui
 from .gui import QtWidgets,QtCore,subobject_ref,chain_preference
+from .selection_preview import ChainOverlay,flatten_refs
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .loft import normalize_refs
 from .patch import PATCH_MODES,PATCH_LABELS,boundary_chain,create_patch
@@ -29,7 +30,7 @@ def selected_boundary(doc,exclude=None,chain=True):
 class PatchPanel:
     def __init__(self,obj):
         self.obj,self.doc=obj,obj.Document
-        self.finished=False;self.observing=False
+        self.finished=False;self.observing=False;self.overlay=ChainOverlay()
         self.refs=[(source,n) for source,names in obj.Boundary for n in names if n]
         self.form=QtWidgets.QWidget();self.form.setWindowTitle("Surface Patch")
         layout=QtWidgets.QVBoxLayout(self.form)
@@ -38,8 +39,8 @@ class PatchPanel:
         self.list.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         layout.addWidget(self.list)
         self.chain=QtWidgets.QCheckBox("Chain Selection")
-        self.chain.setChecked(chain_preference())
-        layout.addWidget(self.chain)
+        self.chain.setChecked(True)
+        self.chain.toggled.connect(self.removePreselection);layout.addWidget(self.chain)
         row=QtWidgets.QHBoxLayout()
         for title,fn in (("Add selection",self.add_selection),("Remove",self.remove),("Clear",self.clear)):
             button=QtWidgets.QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
@@ -70,6 +71,10 @@ class PatchPanel:
         if not new:return
         self.refs.extend(new);self.sync();self.refresh()
 
+    def setPreselection(self,docname,objname,subname,*_):
+        self.overlay.hover_from(self,docname,objname,subname,boundary_chain)
+    def removePreselection(self,*_):self.overlay.hover([])
+
     def addSelection(self,docname,objname,subname,point):
         if self.finished or not self.chain.isChecked() or docname!=self.doc.Name:return
         source=self.doc.getObject(objname)
@@ -92,6 +97,7 @@ class PatchPanel:
         self.refs=[];self.sync();self.refresh()
 
     def refresh(self,*_):
+        self.overlay.selected(self.refs)
         grouped=[]
         for obj,name in self.refs:
             existing=next((r for r in grouped if r[0]==obj),None)
@@ -107,6 +113,7 @@ class PatchPanel:
         else:self.status.setText(self.obj.StatusMessage or "Select a closed boundary.")
 
     def cleanup(self):
+        self.overlay.close()
         if self.observing:
             try:Gui.Selection.removeObserver(self)
             except Exception:pass
@@ -152,7 +159,7 @@ class PatchCommand:
         if not doc or Gui.Control.activeDialog():return
         doc.openTransaction("Create Surface Patch")
         try:
-            refs=selected_boundary(doc,chain=chain_preference())
+            refs=selected_boundary(doc,chain=True)
             grouped=[]
             for obj,name in refs:
                 existing=next((r for r in grouped if r[0]==obj),None)

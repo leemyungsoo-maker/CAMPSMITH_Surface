@@ -9,13 +9,30 @@ V=App.Vector
 PLANES=("XY","XZ","YZ","Selected face")
 
 
+def is_datum_plane(obj):
+    return obj is not None and (obj.TypeId in ("PartDesign::Plane","App::Plane","Part::DatumPlane","Part::DatumPlanePython"))
+
+
+def plane_from_ref(ref):
+    if not ref or not ref[0]:return None
+    obj,names=ref;name=next((n for n in names if n),"")
+    if not name and is_datum_plane(obj):
+        pl=obj.getGlobalPlacement() if hasattr(obj,"getGlobalPlacement") else obj.Placement
+        return (pl.Base,unit(pl.Rotation.multVec(V(0,0,1))))
+    face=_world_shape(obj,name)
+    if face.ShapeType!="Face" or not isinstance(face.Surface,Part.Plane):raise ValueError("Select a planar face or datum plane.")
+    return (face.CenterOfMass,unit(face.Surface.Axis))
+
+
 def mirror_shape(source,plane="XY",offset=0.,face=None):
     if source.isNull() or not source.Faces or not source.isValid():
         raise ValueError("Select a valid surface or solid.")
     if plane=="Selected face":
-        if face is None or not isinstance(face.Surface,Part.Plane):
-            raise ValueError("Select a planar mirror face.")
-        n=unit(face.Surface.Axis);base=face.CenterOfMass+n*offset
+        if face is None:raise ValueError("Select a planar mirror face or datum plane.")
+        if isinstance(face,tuple):base,n=face
+        elif isinstance(face.Surface,Part.Plane):base,n=face.CenterOfMass,unit(face.Surface.Axis)
+        else:raise ValueError("Select a planar mirror face or datum plane.")
+        base=base+n*offset
     else:
         n={"XY":V(0,0,1),"XZ":V(0,1,0),"YZ":V(1,0,0)}[plane];base=n*offset
     result=source.mirror(base,n)
@@ -37,7 +54,7 @@ class SurfaceMirror:
         try:
             if not obj.Source:raise ValueError("Select a source surface or solid.")
             ref=obj.PlaneFace
-            face=_world_shape(ref[0],ref[1][0]) if ref and ref[0] and ref[1] else None
+            face=plane_from_ref(ref) if str(obj.Plane)=="Selected face" else None
             obj.Shape=mirror_shape(_world_shape(obj.Source,""),str(obj.Plane),obj.Offset.Value,face)
             obj.StatusMessage="OK"
         except Exception as exc:

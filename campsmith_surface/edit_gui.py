@@ -3,7 +3,7 @@
 import FreeCAD as App
 import FreeCADGui as Gui
 from .gui import QtWidgets,subobject_ref
-from .edit import PLANES,create_mirror,create_fillet
+from .edit import PLANES,create_mirror,create_fillet,plane_from_ref,is_datum_plane
 from . import icon_path,SURFACE_COLOR,SURFACE_LINE_COLOR
 
 
@@ -33,7 +33,7 @@ class EditPanel:
             self.offset=QtWidgets.QDoubleSpinBox();self.offset.setRange(-1e6,1e6);self.offset.setDecimals(3);self.offset.setSuffix(" mm");self.offset.setValue(obj.Offset.Value)
             form.addRow("Offset",self.offset)
             self.face=QtWidgets.QLabel();self.face.setWordWrap(True);form.addRow("Support",self.face)
-            btn=QtWidgets.QPushButton("Use selected planar face");btn.clicked.connect(self.pick_face);layout.addWidget(btn)
+            btn=QtWidgets.QPushButton("Use selected plane / face");btn.clicked.connect(self.pick_face);layout.addWidget(btn)
             self.mode.currentIndexChanged.connect(self.refresh);self.offset.valueChanged.connect(self.refresh)
         else:
             self.radius=QtWidgets.QDoubleSpinBox();self.radius.setRange(.001,1e5);self.radius.setDecimals(3);self.radius.setSuffix(" mm");self.radius.setValue(obj.Radius.Value);form.addRow("Radius",self.radius)
@@ -58,8 +58,17 @@ class EditPanel:
         self.refresh()
 
     def pick_face(self):
-        refs=[(o,n) for o,n in selection(self.doc,self.obj) if n.startswith("Face")]
-        if len(refs)!=1:self.status.setText("Select one planar face.");return
+        refs=[]
+        for sel in Gui.Selection.getSelectionEx():
+            if not sel.Object or sel.Object.Document!=self.doc:continue
+            for sub in sel.SubElementNames or [""]:
+                o,n=subobject_ref(sel.Object,sub)
+                if o==self.obj:continue
+                if is_datum_plane(o):n=""
+                try:
+                    if plane_from_ref((o,[n])) is not None:refs.append((o,n))
+                except Exception:pass
+        if len(refs)!=1:self.status.setText("Select one datum plane or planar face.");return
         self.obj.PlaneFace=(refs[0][0],[refs[0][1]]);self.mode.setCurrentIndex(3);self.refresh()
 
     def refresh(self,*_):
@@ -67,7 +76,7 @@ class EditPanel:
             self.obj.Plane=self.mode.currentText();self.obj.Offset=self.offset.value()
             self.source.setText(self.obj.Source.Label if self.obj.Source else "No source")
             ref=self.obj.PlaneFace
-            self.face.setText(ref[0].Label+" / "+", ".join(ref[1]) if ref and ref[0] else "None")
+            self.face.setText(ref[0].Label+(" / "+", ".join(n for n in ref[1] if n) if any(ref[1]) else "") if ref and ref[0] else "None")
         else:
             self.obj.Radius=self.radius.value();ref=self.obj.Edges
             self.source.setText(ref[0].Label+" / "+", ".join(ref[1]) if ref and ref[0] else "No edges")

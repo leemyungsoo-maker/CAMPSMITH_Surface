@@ -12,6 +12,7 @@ except ImportError:
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .loft import create_loft, profile_wire, normalize_refs, SurfaceLoft, profile_edge_names
 from .segments import SPAN_MODES
+from .selection_preview import ChainOverlay,flatten_refs
 from .end_conditions import CONDITIONS
 
 
@@ -166,6 +167,7 @@ class ProfileLabels:
         c=self.coin
         try:
             self.root.removeAllChildren()
+            pick=c.SoPickStyle();pick.style.setValue(c.SoPickStyle.UNPICKABLE);self.root.addChild(pick)
             for i,(obj,names) in enumerate(refs,1):
                 try:
                     wire=profile_wire(obj,names)
@@ -196,7 +198,7 @@ class LoftPanel:
         SurfaceLoft.add_span_properties(obj)
         SurfaceLoft.add_method_property(obj)
         self.finished = False
-        self.labels=ProfileLabels()
+        self.labels=ProfileLabels();self.overlay=ChainOverlay()
         self.observing=False
         self.refs = [(source, list(names)) for source, names in obj.Profiles]
         self.form = QtWidgets.QWidget()
@@ -208,7 +210,7 @@ class LoftPanel:
         self.list.setMaximumHeight(120)
         layout.addWidget(self.list)
         self.chain=QtWidgets.QCheckBox("Chain Selection")
-        self.chain.setChecked(chain_preference())
+        self.chain.setChecked(chain_preference());self.chain.toggled.connect(self.removePreselection)
         self.chain.setToolTip("Click an edge of a sketch/wire or a naked surface boundary to select the complete connected profile.")
         layout.addWidget(self.chain)
         row = QtWidgets.QHBoxLayout()
@@ -284,11 +286,15 @@ class LoftPanel:
             pass
 
     def cleanup(self):
-        self.labels.close()
+        self.labels.close();self.overlay.close()
         if self.observing:
             try:Gui.Selection.removeObserver(self)
             except Exception:pass
             self.observing=False
+
+    def setPreselection(self,docname,objname,subname,*_):
+        self.overlay.hover_from(self,docname,objname,subname,profile_edge_names)
+    def removePreselection(self,*_):self.overlay.hover([])
 
     def addSelection(self,docname,objname,subname,point):
         if self.finished or not self.chain.isChecked() or docname!=self.doc.Name:
@@ -346,7 +352,7 @@ class LoftPanel:
         if 0 <= index < self.list.count():
             self.list.setCurrentRow(index)
         self.sync_spans()
-        self.labels.update(self.refs)
+        self.labels.update(self.refs);self.overlay.selected(flatten_refs(self.refs))
     
     def add_selection(self):
         added = []
@@ -533,3 +539,7 @@ def register_commands():
     from .edit_gui import EditCommand
     Gui.addCommand("CampsmithSurface_Mirror", EditCommand("Mirror"))
     Gui.addCommand("CampsmithSurface_Fillet", EditCommand("Fillet"))
+
+    from .sweep_revolve_gui import MotionCommand
+    Gui.addCommand("CampsmithSurface_Sweep", MotionCommand("Sweep"))
+    Gui.addCommand("CampsmithSurface_Revolve", MotionCommand("Revolve"))

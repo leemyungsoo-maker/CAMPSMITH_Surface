@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.8.0 — Boundary Surface internal curves, per-edge G2, normal-to-plane curve G1, edge labels, independent Mirror, edge Fillet, and separated toolbars.
+Version 0.9.0 — Surface Sweep and Revolve, intersecting elliptic-rim curve networks, unified Boundary continuity tables and 3D chain previews, datum-plane Mirror, and default chain selection for Patch.
 
 ## Install
 
@@ -271,20 +271,29 @@ Ambiguous interior edges are rejected. The existing boundary solver tolerance
 is 0.0001 mm; native trimmed BRep tolerance can be larger, so a successful
 preview is not a guarantee of machining precision or Thickness.
 
-Selected surface edges are labeled with their actual Edge numbers in the
+Selected boundary curves and surface edges are labeled with their actual Edge numbers in the
 3D view while the panel is active. Selecting a table row highlights that edge.
 Labels are transient. If two objects have the same edge number, the object
 label is included in the marker.
 
-Select one or more planar Boundary Curves in the list and click **Curve G1
-⟂ plane** to constrain the face against a virtual extrusion normal to the
-curve plane; the support is not a document feature. Click Curve G0 to reset.
-Choose **Add internal selection** to add one or more independent shape
+Each Boundary Curve has a **G0/G1** dropdown. G1 constrains the face
+against a virtual extrusion normal to the curve plane; the support is not a
+document feature. Select G0 to reset.
+The separate **Internal Curves** group has its own Add selection, Remove
+and Clear controls to manage independent shape
 constraints without adding them to the closed boundary. The common spoon
 case (a circular/elliptic rim and symmetric diametric circular arc) uses an
-exact surface of revolution or its affine transform. General internal
-curves use native non-boundary filling constraints; the sampled curve must
-actually lie on the returned face. An incompatible network is rejected.
+exact surface of revolution or its affine transform. Compatible full-chord
+networks aligned with the axes of a circular or elliptic rim, with G0 outer
+boundary, can also use a single smooth B-spline height-field surface. Arc
+and B-spline guides are allowed, including multiple guides in each direction.
+Each guide must be monotonic in its section direction, end on the rim and
+meet crossing guides within 0.0001 mm. Use B-Spline From Knots to constrain
+the actual spline intersections instead of its control poles. This solver
+uses NumPy when available and verifies the resulting trimmed face and all
+input curves. It is not a general arbitrary 3D curve-network solver. Other
+configurations continue through native non-boundary filling; an unsolved
+network is reported, not silently approximated outside tolerance.
 
 A regularized exact-line support ribbon is tried for straight edges on
 previous trimmed B-spline surfaces if direct native G1 filling fails. The
@@ -294,10 +303,38 @@ ribbon. No G0 downgrade or larger solver tolerance is used.
 The result is one editable uncapped surface. Holes and multiple outer loops
 are not supported. Existing saved Boundary Surface G1 properties are retained.
 
+## Sweep and Revolve
+
+**Surface Sweep:** choose a profile, a connected path and, optionally, one
+guide rail. Place the profile at the path start. The profile can be a sketch
+or surface-edge wire, open or closed. Minimum twist / Frenet orientation,
+corner transition, section alignment and reverse-path controls are available.
+The guide may control orientation, or contact the surface boundary; guide
+contact is checked to 0.0001 mm. Parallel straight rails use an exact
+translation. General guide geometry is subject to the native pipe-shell
+solver. Multiple rails, guide surfaces, taper and twist are not supported
+in this initial implementation.
+
+**Surface Revolve:** rotate a profile around X/Y/Z, a selected straight edge
+or a datum axis. Set an angle up to 360°, reverse direction, or use a
+symmetric angle. A profile may touch the axis at an endpoint, but an entire
+edge lying on the axis is not a valid surface-generating segment.
+
+Both commands create linked uncapped surfaces with live previews and
+editable parameters. Use Patch and Stitch when a closed solid is desired.
+
+### Chain selection preview
+
+For commands with Chain Selection, hovering a source edge shows the whole
+expanded chain in yellow; accepted edges are highlighted in magenta until
+the task panel closes. Existing command-specific selection rules are
+preserved. Patch defaults to Chain Selection on and still previews
+immediately after clicking a free boundary.
+
 ## Mirror and Fillet
 
 **Mirror** creates a separate parametric surface or solid, previews the result
-on XY/XZ/YZ or a selected planar face, and supports normal offset. The source
+on XY/XZ/YZ, a selected planar face, or a datum plane, and supports normal offset. The source
 is retained at the same tree level; it is not claimed as a child. The mirror
 remains linked to the source.
 
@@ -311,7 +348,7 @@ Toolbars are separated into Create Curve, Create Surface, and Edit Surface.
 
 ## Testing
 
-48 automated geometry/regression tests pass with the installed Linux
+56 automated geometry/regression tests pass with the installed Linux
 FreeCAD 1.0.0 engine. They cover existing Loft and Blend Curve cases, exact
 straight-span geometry within tolerance, source positions, G1 tangent planes,
 Patch G0/G1/G2, save/reload, Stitch (separate caps, open/closed shells,
@@ -397,3 +434,15 @@ added to the public repository.
 ## License
 
 LGPL-2.1-or-later, consistent with CAMPSMITH SheetMetal. See the included license.
+
+### 0.9.0 additional validation
+
+Crossing unequal circular arcs with an elliptic rim, an arc with a NURBS
+section, four crossing B-spline sections, and rejection of mismatched
+intersection heights are tested, with sampled 0.0001 mm verification.
+Sweep and Revolve tests include curved/open sections, a parallel contact
+rail, reversed path, partial/symmetric angles, selected straight axis,
+saved/reloaded sweep, and exact cylindrical Thickness at ±1 mm.
+Datum-plane Mirror is tested after a plane-placement change. Qt/Coin
+task-panel and chain-highlight smoke checks use a simulated scene graph;
+Windows FreeCAD 26.3 interactive testing is still needed.

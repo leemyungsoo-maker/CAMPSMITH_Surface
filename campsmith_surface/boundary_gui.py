@@ -7,6 +7,7 @@ from .patch_gui import selected_boundary
 from .patch import boundary_chain
 from .boundary import create_boundary, SurfaceBoundary
 from .loft import _world_shape
+from .selection_preview import ChainOverlay
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 
 
@@ -40,6 +41,7 @@ class EdgeLabels(ProfileLabels):
         c=self.coin
         try:
             self.root.removeAllChildren()
+            pick=c.SoPickStyle();pick.style.setValue(c.SoPickStyle.UNPICKABLE);self.root.addChild(pick)
             for obj,name in refs:
                 e=_world_shape(obj,name);p=e.valueAt((e.FirstParameter+e.LastParameter)/2)
                 node=c.SoSeparator();m=c.SoMaterial()
@@ -70,39 +72,30 @@ class BoundaryPanel:
         SurfaceBoundary.add_properties(obj)
         self.tangents=_flat(obj.TangentEdges);self.curvatures=_flat(obj.CurvatureEdges)
         self.internal=_flat(obj.InternalCurves);self.curve_tangents=_flat(obj.TangentCurves)
-        self.labels=EdgeLabels()
+        self.labels=EdgeLabels();self.overlay=ChainOverlay()
         self.finished=False;self.observing=False
         self.form=QtWidgets.QWidget();self.form.setWindowTitle("Boundary Surface")
         layout=QtWidgets.QVBoxLayout(self.form)
-        layout.addWidget(QtWidgets.QLabel("Boundary Curves"))
-        self.curve_list=QtWidgets.QListWidget();self.curve_list.setMaximumHeight(110)
-        self.curve_list.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        layout.addWidget(self.curve_list)
-        curve_row=QtWidgets.QHBoxLayout()
-        for title,value in (("Curve G0",False),("Curve G1 ⟂ plane",True)):
-            button=QtWidgets.QPushButton(title);button.clicked.connect(lambda _,v=value:self.set_curve_mode(v));curve_row.addWidget(button)
-        layout.addLayout(curve_row)
-        layout.addWidget(QtWidgets.QLabel("Boundary Edges"))
-        self.edge_table=QtWidgets.QTableWidget(0,2);self.edge_table.setHorizontalHeaderLabels(["Edge","Continuity"])
-        self.edge_table.verticalHeader().hide();self.edge_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
-        self.edge_table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        self.edge_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
-        self.edge_table.horizontalHeader().setSectionResizeMode(0,QtWidgets.QHeaderView.Stretch)
-        self.edge_table.horizontalHeader().setSectionResizeMode(1,QtWidgets.QHeaderView.Fixed)
-        sample=QtWidgets.QComboBox();sample.addItems(["G0","G1","G2"]);self.edge_table.setColumnWidth(1,max(76,sample.sizeHint().width()+12))
-        self.edge_table.setMinimumHeight(110);self.edge_table.setMaximumHeight(190)
-        layout.addWidget(self.edge_table)
-        self.edge_table.itemSelectionChanged.connect(self.update_labels)
-        layout.addWidget(QtWidgets.QLabel("Internal Curves"))
-        self.internal_list=QtWidgets.QListWidget();self.internal_list.setMaximumHeight(88)
-        self.internal_list.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        layout.addWidget(self.internal_list)
-        button=QtWidgets.QPushButton("Add internal selection");button.clicked.connect(self.add_internal);layout.addWidget(button)
-        self.chain=QtWidgets.QCheckBox("Chain Selection");self.chain.setChecked(False);layout.addWidget(self.chain)
+        boundary_box=QtWidgets.QGroupBox("Boundary");outer=QtWidgets.QVBoxLayout(boundary_box);layout.addWidget(boundary_box)
+        outer.addWidget(QtWidgets.QLabel("Boundary Curves"))
+        self.curve_table=self.table("Curve",110);outer.addWidget(self.curve_table)
+        outer.addWidget(QtWidgets.QLabel("Boundary Edges"))
+        self.edge_table=self.table("Edge",150);outer.addWidget(self.edge_table)
+        self.curve_table.itemSelectionChanged.connect(self.update_labels);self.edge_table.itemSelectionChanged.connect(self.update_labels)
+        self.chain=QtWidgets.QCheckBox("Chain Selection");self.chain.setChecked(False);outer.addWidget(self.chain)
+        self.chain.toggled.connect(self.removePreselection)
         row=QtWidgets.QHBoxLayout()
         for title,fn in (("Add selection",self.add_selection),("Remove",self.remove),("Clear",self.clear)):
             button=QtWidgets.QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
-        layout.addLayout(row)
+        outer.addLayout(row)
+        inner_box=QtWidgets.QGroupBox("Internal Curves");inner_layout=QtWidgets.QVBoxLayout(inner_box);layout.addWidget(inner_box)
+        self.internal_list=QtWidgets.QListWidget();self.internal_list.setMaximumHeight(88)
+        self.internal_list.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        inner_layout.addWidget(self.internal_list)
+        row=QtWidgets.QHBoxLayout()
+        for title,fn in (("Add selection",self.add_internal),("Remove",self.remove_internal),("Clear",self.clear_internal)):
+            button=QtWidgets.QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
+        inner_layout.addLayout(row)
         hint=QtWidgets.QLabel("One closed boundary. Curve G1 uses a virtual face normal to the curve plane. Internal curves constrain the shape without closing the boundary.")
         hint.setWordWrap(True);layout.addWidget(hint)
         self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
@@ -114,20 +107,36 @@ class BoundaryPanel:
         buttons=QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel
         return int(getattr(buttons,"value",buttons))
 
+    @staticmethod
+    def table(label,height):
+        table=QtWidgets.QTableWidget(0,2);table.setHorizontalHeaderLabels([label,"Continuity"])
+        table.verticalHeader().hide();table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(0,QtWidgets.QHeaderView.Stretch)
+        table.horizontalHeader().setSectionResizeMode(1,QtWidgets.QHeaderView.Fixed)
+        sample=QtWidgets.QComboBox();sample.addItems(["G0","G1","G2"]);table.setColumnWidth(1,max(76,sample.sizeHint().width()+12))
+        table.setMaximumHeight(height);return table
+
     def sync(self):
-        self.curve_list.clear()
-        for obj,name in self.curves:self.curve_list.addItem(obj.Label+" / "+name+("  [G1]" if (obj,name) in self.curve_tangents else "  [G0]"))
         self.internal_list.clear()
         for obj,name in self.internal:self.internal_list.addItem(obj.Label+" / "+name)
-        self.edge_table.setRowCount(0);self.edge_table.setRowCount(len(self.edges))
-        for i,ref in enumerate(self.edges):
-            obj,name=ref
-            self.edge_table.setItem(i,0,QtWidgets.QTableWidgetItem(obj.Label+" / "+name))
-            mode=QtWidgets.QComboBox();mode.addItems(["G0","G1","G2"])
-            mode.setCurrentIndex(2 if ref in self.curvatures else int(ref in self.tangents))
-            mode.currentIndexChanged.connect(lambda value,r=ref:self.set_tangent(r,value))
-            mode.activated.connect(lambda _,row=i:self.edge_table.selectRow(row))
-            self.edge_table.setCellWidget(i,1,mode)
+        for table,refs,curve in ((self.curve_table,self.curves,True),(self.edge_table,self.edges,False)):
+            table.blockSignals(True);table.setRowCount(0);table.setRowCount(len(refs))
+            for i,ref in enumerate(refs):
+                obj,name=ref
+                table.setItem(i,0,QtWidgets.QTableWidgetItem(obj.Label+" / "+name))
+                mode=QtWidgets.QComboBox();mode.addItems(["G0","G1"] if curve else ["G0","G1","G2"])
+                if curve:
+                    mode.setToolTip("G1 uses a virtual support perpendicular to the curve plane.")
+                    mode.setCurrentIndex(int(ref in self.curve_tangents))
+                    mode.currentIndexChanged.connect(lambda value,r=ref:self.set_curve_mode(r,value))
+                else:
+                    mode.setCurrentIndex(2 if ref in self.curvatures else int(ref in self.tangents))
+                    mode.currentIndexChanged.connect(lambda value,r=ref:self.set_tangent(r,value))
+                mode.activated.connect(lambda _,row=i,t=table:t.selectRow(row))
+                table.setCellWidget(i,1,mode)
+            table.blockSignals(False)
 
     def set_tangent(self,ref,value):
         if ref not in self.edges:return
@@ -138,15 +147,19 @@ class BoundaryPanel:
         self.refresh()
 
     def update_labels(self,*_):
-        selected=[self.edges[i] for i in {idx.row() for idx in self.edge_table.selectedIndexes()} if i<len(self.edges)]
-        self.labels.update_edges(self.edges,selected)
+        selected=[]
+        for table,refs in ((self.curve_table,self.curves),(self.edge_table,self.edges)):
+            selected.extend(refs[i] for i in {idx.row() for idx in table.selectedIndexes()} if i<len(refs))
+        self.labels.update_edges(self.curves+self.edges,selected)
 
-    def set_curve_mode(self,value):
-        for item in self.curve_list.selectedItems():
-            ref=self.curves[self.curve_list.row(item)]
-            if value and ref not in self.curve_tangents:self.curve_tangents.append(ref)
-            elif not value and ref in self.curve_tangents:self.curve_tangents.remove(ref)
-        self.sync();self.refresh()
+    def set_curve_mode(self,ref,value):
+        if value and ref not in self.curve_tangents:self.curve_tangents.append(ref)
+        elif not value and ref in self.curve_tangents:self.curve_tangents.remove(ref)
+        self.refresh()
+
+    def setPreselection(self,docname,objname,subname,*_):
+        self.overlay.hover_from(self,docname,objname,subname,boundary_chain)
+    def removePreselection(self,*_):self.overlay.hover([])
 
     def add_internal(self):
         try:
@@ -180,25 +193,30 @@ class BoundaryPanel:
         except Exception as exc:self.status.setText(str(exc))
 
     def remove(self):
-        for i in sorted([self.curve_list.row(item) for item in self.curve_list.selectedItems()],reverse=True):
+        for i in sorted({idx.row() for idx in self.curve_table.selectedIndexes()},reverse=True):
             ref=self.curves.pop(i)
             if ref in self.curve_tangents:self.curve_tangents.remove(ref)
         for i in sorted({idx.row() for idx in self.edge_table.selectedIndexes()},reverse=True):
             ref=self.edges.pop(i)
             if ref in self.tangents:self.tangents.remove(ref)
             if ref in self.curvatures:self.curvatures.remove(ref)
-        for i in sorted([self.internal_list.row(item) for item in self.internal_list.selectedItems()],reverse=True):
-            self.internal.pop(i)
         self.sync();self.refresh()
 
+    def remove_internal(self):
+        for i in sorted([self.internal_list.row(item) for item in self.internal_list.selectedItems()],reverse=True):self.internal.pop(i)
+        self.sync();self.refresh()
+
+    def clear_internal(self):
+        self.internal=[];self.sync();self.refresh()
+
     def clear(self):
-        self.curves=[];self.edges=[];self.tangents=[];self.curvatures=[];self.internal=[];self.curve_tangents=[];self.sync();self.refresh()
+        self.curves=[];self.edges=[];self.tangents=[];self.curvatures=[];self.curve_tangents=[];self.sync();self.refresh()
 
     def refresh(self,*_):
         self.obj.BoundaryCurves=_group(self.curves);self.obj.BoundaryEdges=_group(self.edges)
         self.obj.TangentEdges=_group(self.tangents);self.obj.CurvatureEdges=_group(self.curvatures)
         self.obj.InternalCurves=_group(self.internal);self.obj.TangentCurves=_group(self.curve_tangents)
-        self.update_labels()
+        self.update_labels();self.overlay.selected(self.curves+self.edges)
         self.doc.recompute()
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         self.status.setText(("Boundary surface ready — "+str(len(self.tangents)+len(self.curve_tangents))+" G1, "+str(len(self.curvatures))+" G2, "+str(len(self.internal))+" internal curve(s) verified.")
@@ -207,7 +225,7 @@ class BoundaryPanel:
             self.status.setText(self.status.text()+"\nBRep tolerance: {:.6g} mm; check geometry before Thickness.".format(self.obj.MaximumTolerance.Value))
 
     def cleanup(self):
-        self.labels.close()
+        self.labels.close();self.overlay.close()
         if self.observing:
             try:Gui.Selection.removeObserver(self)
             except Exception:pass
