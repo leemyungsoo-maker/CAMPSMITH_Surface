@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.5.0 — Stitch surfaces into one shell or automatically create a solid when closed.
+Version 0.6.0 — Surface-boundary Chain Selection, multi-face tangency, sketch-plane conditions and matched Loft extensions.
 
 ## Install
 
@@ -44,8 +44,9 @@ profile. Disconnected loops in the same sketch are not included. With the
 task panel open, clicking a new edge adds its connected profile directly.
 With Chain Selection off, select individual edges and click Add selection.
 The preference applies to new picks; existing profiles are not retroactively
-changed. Solid/surface edges are not expanded automatically into branched
-networks. For those, select the required edges manually.
+changed. Clicking a naked edge of an existing surface selects only its
+connected free-boundary loop, just as in Patch. Internal edges are not expanded
+into branched networks; select such edges manually.
 
 ### Mixed ruled/smooth spans
 
@@ -91,24 +92,47 @@ Each end is independently configurable:
 - **Free**: unchanged native FreeCAD loft.
 - **Direction**: leave a planar profile along its normal, with an optional
   Angle (signed tilt in degrees) and Magnitude (relative derivative strength).
-- **Tangent to Face**: leave a support face in its tangent plane (G1).
-- **Perpendicular to Face**: leave its normal, or the profile-plane normal
-  if there is no support face.
+- **Tangent to Face**: leave each adjacent support face in its tangent plane
+  (G1). When a sketch/planar wire is used without an actual support face, the
+  profile plane is the support instead; a closed sketch behaves as a planar
+  face and the tangent extension leaves its boundary.
+- **Perpendicular to Face**: leave the support normal, or the profile-plane
+  normal if there is no support face.
 
-For a face condition, select the support face in the 3D view and click
-**Use selected face** in the corresponding Start or End group. A unique
-adjacent face may be selected automatically; if two faces touch the edge,
-select the intended one explicitly. For model edges the condition must
-refer to a face containing the complete endpoint profile.
+Leave Support face on **Automatic** when selecting an existing surface's
+free boundary. Each profile edge independently resolves its adjacent face,
+including a full slot loop shared by several faces. To override automatic
+support, select one or more support faces from the same object in the 3D
+view and click **Use selected face**. Every edge must touch its selected
+support; ambiguous interior edges require an explicit choice. An unrelated
+or ambiguous real surface is not silently replaced with a sketch plane.
 
-The algorithm modifies the native loft's NURBS endpoint derivatives; for
+### Continuing an existing Loft
+
+1. Enable Chain Selection and click one naked edge of the previous Loft.
+2. Select the next section profiles and set the Span Types.
+3. Set Start (or End) Condition to **Tangent to Face** with Automatic support.
+4. Stitch both Loft features and the two remaining end patches. Apply Thickness.
+
+A matched-basis extension path handles tangent-connected, closed,
+parallel-planar contours of mismatched edge counts (including B-spline
+boundaries from a previous Loft), with maximum degree at least 5 and
+translated adjacent ruled profiles. It fits the section curves within
+0.00005 mm at sampled positions, and checks longitudinal and inter-span G1
+seams within 0.05° and actual supporting tangent planes within 0.5°.
+The method is shown in the preview and GeometryMethod property. Varying
+endpoint directions are fitted in the same basis with closed seam constraints.
+Other configurations use the native endpoint-constrained loft and do not
+have a general longitudinal G1 guarantee.
+
+For the native path, the algorithm modifies the loft's NURBS endpoint derivatives; for
 three or more sections, it uses local control-row adjustment and checks
 that the original sections stay on the output. The direction check and
 face continuity check use additional sampled points, with 0.5° angular
 tolerance. Complex support surfaces or incompatible seams may be rejected
 rather than silently returning an unconstrained result. Requires the
 NumPy module included with normal FreeCAD distributions for varying
-derivative fields. Smooth (G2) loft-to-face constraints, guides, point
+derivative fields. Smooth (G2) loft-to-face constraints, point
 profiles and explicit seam/matching controls are not implemented yet.
 Ruled/closed lofts require Free ends.
 
@@ -129,7 +153,7 @@ application. Can join edges on the same or different source objects and
 3D edges on different planes. Select specific edges, or a single-edge
 curve feature. An output Blend Curve can be used as a curve profile by Loft.
 
-Guide-rail support in Loft is a future feature.
+Loft focuses on section profiles; guide rails belong to a future Sweep command.
 
 ## Patch
 
@@ -185,7 +209,7 @@ end loops and is manually triggered to avoid expensive tests on every edit.
 
 ## Testing
 
-29 automated geometry/regression tests pass with the installed Linux
+31 automated geometry/regression tests pass with the installed Linux
 FreeCAD 1.0.0 engine. They cover existing Loft and Blend Curve cases, exact
 straight-span geometry within tolerance, source positions, G1 tangent planes,
 Patch G0/G1/G2, save/reload, Stitch (separate caps, open/closed shells,
@@ -197,8 +221,17 @@ detailed BOP check still reports GeomAbs_C0 errors on the generated offset
 faces. This limitation is recorded, not a claim of manufacturing-ready
 geometry. The ordinary cylindrical control passes both checks.
 
+The five-edge slot extension regression builds a second independent Loft
+from the first Loft boundary and two circles, with both Smooth–Ruled and
+Smooth–Smooth spans. It verifies actual support-face G1, all longitudinal
+seams, separate Patch features, Stitch to a BOP-valid solid, and Thickness
+at -0.5, -1 and +1 mm. These six offsets all produce valid solids by the
+basic check; the same GeomAbs_C0 findings remain. A perpendicular-to-
+planar-tangent slot/circle Loft passes the G1 and closed-solid checks and
++1 mm Thickness, but -0.5 and -1 mm inward Thickness failed in this test.
+
 **Before every Loft release:** run all tests including
-`tests/test_patch_thickness.py` and `tests/test_stitch.py`. If Thickness fails or a new detailed
+`tests/test_patch_thickness.py`, `tests/test_stitch.py` and `tests/test_surface_extension.py`. If Thickness fails or a new detailed
 BOP error appears, investigate before publishing and document any remaining
 known limitation. For a custom model use Check Thickness in the Loft panel.
 

@@ -76,6 +76,14 @@ def connected_edge_names(obj, seed, tolerance=1e-6):
     return [seed]+["Edge"+str(i+1) for i in sorted(visited) if i!=index]
 
 
+def profile_edge_names(obj,seed):
+    """Expand wire chains or only the selected naked loop of a surface."""
+    if obj.Shape.Faces:
+        from .patch import boundary_chain
+        return boundary_chain(obj,seed)
+    return connected_edge_names(obj,seed)
+
+
 def build_surface(profiles, ruled=False, closed=False, max_degree=5,
                   start_spec=("Free",1.0,0.0,None), end_spec=("Free",1.0,0.0,None),
                   span_modes=(),g1_transitions=True,method_report=None):
@@ -101,6 +109,20 @@ def build_surface(profiles, ruled=False, closed=False, max_degree=5,
     if len({wire.isClosed() for wire in wires}) != 1:
         raise ValueError("Do not mix open and closed profiles.")
     if method_report is not None:method_report.append("Native Loft")
+    if not ruled and not closed:
+        from .extension_skin import eligible as extension_eligible,matched_extension
+        modes=list(span_modes) or ["Smooth"]*(len(wires)-1)
+        if len(modes)==len(wires)-1 and all(m in SPAN_MODES for m in modes):
+            if extension_eligible(wires,profiles,modes,start_spec,end_spec,max_degree,g1_transitions):
+                try:
+                    shape=matched_extension(wires,profiles,modes,start_spec,end_spec,int(max_degree))
+                    if method_report is not None:method_report[0]="Matched extension (sampled section fit ≤ 0.00005 mm)"
+                    return shape
+                except NotImplementedError:
+                    # A varying support field uses the existing native
+                    # constrained loft, with its own verified G1 end test.
+                    pass
+
     if not ruled and not closed and span_modes:
         if len(span_modes)!=len(wires)-1 or any(m not in SPAN_MODES for m in span_modes):
             raise ValueError("There must be one Smooth/Ruled setting for every profile pair.")

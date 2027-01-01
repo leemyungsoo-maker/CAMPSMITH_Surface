@@ -29,12 +29,16 @@ class Contour:
             if (a-b).Length>1e-6 or unit(ta).dot(unit(tb))<1-1e-9:
                 raise ValueError("Common-parameter skin requires tangent-connected contour edges.")
 
-    def _edge(self,i,fraction):
+    def _parameter(self,i,fraction):
         e=self.edges[i]
         reverse=e.Orientation=="Reversed"
         d=e.Length*(1-fraction if reverse else fraction)
-        u=e.FirstParameter if d<=1e-10 else e.LastParameter if d>=e.Length-1e-10 else e.getParameterByLength(d)
-        return e.valueAt(u),unit(e.tangentAt(u))*self.length*(-1 if reverse else 1)
+        return e.FirstParameter if d<=1e-10 else e.LastParameter if d>=e.Length-1e-10 else e.getParameterByLength(d,1e-9)
+
+    def _edge(self,i,fraction):
+        e=self.edges[i]
+        u=self._parameter(i,fraction)
+        return e.valueAt(u),unit(e.tangentAt(u))*self.length*(-1 if e.Orientation=="Reversed" else 1)
 
     def evaluate(self,t):
         t=(self.phase+self.sign*t)%1.
@@ -51,7 +55,19 @@ class Contour:
         p,_=self.evaluate(t)
         if isinstance(curve,Part.Circle):
             return (curve.Center-p)*(self.length/curve.Radius)**2
-        return V()
+        if isinstance(curve,Part.Line):return V()
+        # Arc-length second derivative of a general spline (orientation
+        # independent). At a profile join choose the current interval's
+        # one-sided derivative rather than the adjacent edge.
+        tt=(self.phase+self.sign*t)%1.
+        if tt<self.ends[i]-1e-8:tt+=1.
+        if tt>self.ends[i+1]+1e-8:tt-=1.
+        fraction=max(0.,min(1.,(tt-self.ends[i])/(self.ends[i+1]-self.ends[i])))
+        e=self.edges[i];u=self._parameter(i,fraction)
+        d1=e.derivative1At(u);d2=e.derivative2At(u)
+        norm2=d1.dot(d1)
+        if norm2<1e-20:raise ValueError("A source curve has a singular derivative.")
+        return (d2-d1*(d1.dot(d2)/norm2))*(self.length*self.length/norm2)
 
     def breaks(self):
         return [(self.sign*(t-self.phase))%1. for t in self.ends[:-1]] if len(self.edges)>1 else []
@@ -77,7 +93,8 @@ def _fit(contours):
     ts=[0.]
     for t in breaks[1:]:
         if t-ts[-1]>1e-9:ts.append(t)
-    ts[-1]=1.
+    if ts[-1]<1.-1e-9:ts.append(1.)
+    else:ts[-1]=1.
     joins=list(ts)
     def poles(c,a,b):
         p,t=c.evaluate(a);q,w=c.evaluate(b);h=b-a

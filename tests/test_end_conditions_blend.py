@@ -71,8 +71,18 @@ class SurfaceFeatureTests(unittest.TestCase):
         refs=[(a,[]),(b,[])]
         with self.assertRaises(ValueError):
             build_surface(refs,ruled=True,start_spec=NORMAL)
+        # An explicit face which does not touch the profile must still fail.
+        cylinder=self.feature(Part.makeCylinder(3,5,V(100,100,100)))
         with self.assertRaises(ValueError):
-            build_surface(refs,start_spec=("Tangent to Face",1,0,None))
+            build_surface(refs,start_spec=("Tangent to Face",1,0,(cylinder,["Face1"])))
+        shape=build_surface(refs,start_spec=("Tangent to Face",1,0,None))
+        self.assertTrue(shape.isValid())
+        for face in shape.Faces:
+            u0,u1,v0,v1=face.ParameterRange
+            v=min((v0,v1),key=lambda v:abs(face.valueAt((u0+u1)/2,v).z))
+            for i in range(1,8):
+                u=u0+(u1-u0)*i/8
+                self.assertGreater(abs(face.normalAt(u,v).z),math.cos(math.radians(.5)))
 
     def test_blend_endpoints_tangent_curvature(self):
         a=self.feature(Part.makeLine(V(-10,0,0),V()))

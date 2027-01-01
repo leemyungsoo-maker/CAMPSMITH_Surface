@@ -37,31 +37,40 @@ def plane_normal(wire, obj):
             return unit(n)
     plane = wire.findPlane()
     if plane is None:
-        raise ValueError("Direction/Perpendicular needs a planar profile or a support face.")
+        raise ValueError("This condition needs a planar profile or an adjacent support face.")
     return unit(plane.Axis)
 
 
-def _support_face(ref, wire, obj, required):
+def _support_faces(ref, wire, obj):
+    """Resolve an explicit common face or one actual support per profile edge.
+
+    A source surface may have a different adjacent face at every edge.
+    Ambiguous interior edges require an explicit support; never substitute
+    the sketch plane for an unrelated or ambiguous surface.
+    """
     from .loft import _world_shape
     if ref and ref[0]:
-        faces = [_world_shape(ref[0], ref[1][0] if isinstance(ref[1], (list,tuple)) else ref[1])]
-        if faces[0].ShapeType != "Face":
+        names=ref[1] if isinstance(ref[1],(list,tuple)) else [ref[1]]
+        faces=[_world_shape(ref[0],name) for name in names if name]
+        if not faces or any(f.ShapeType!="Face" for f in faces):
             raise ValueError("Select a support face.")
-    elif hasattr(obj, "Shape") and obj.Shape.Faces:
-        faces = _world_shape(obj, "").Faces
+    elif hasattr(obj,"Shape") and obj.Shape.Faces:
+        faces=_world_shape(obj,"").Faces
     else:
-        faces = []
-    pts = sample_wire(wire, 7)
-    compatible = [face for face in faces if max(distance(p, face) for p in pts) < 0.001]
-    if len(compatible) == 1:
-        return compatible[0]
-    if ref and ref[0]:
-        raise ValueError("The complete end profile must lie on its support face.")
-    if len(compatible) > 1:
-        raise ValueError("More than one support face meets the profile. Select the intended face.")
-    if required:
-        raise ValueError("Tangent to Face requires a support face touching the end profile.")
-    return None
+        return []
+    matched=[]
+    tol=0.001
+    for edge in wire.Edges:
+        # Match the complete edge, not only its endpoints (which can touch
+        # several neighboring faces).
+        pts=[edge.valueAt(edge.FirstParameter+(edge.LastParameter-edge.FirstParameter)*i/6) for i in range(7)]
+        candidates=[f for f in faces if max(distance(p,f) for p in pts)<tol]
+        if not candidates:
+            raise ValueError("Every end-profile edge must touch an adjacent support face.")
+        if len(candidates)>1:
+            raise ValueError("More than one support face meets a profile edge. Select the intended face.")
+        if not any(candidates[0].isSame(f) for f in matched):matched.append(candidates[0])
+    return matched
 
 
 class EndCondition:
@@ -80,26 +89,56 @@ class EndCondition:
             self.span = max(wire.BoundBox.DiagonalLength, neighbor.BoundBox.DiagonalLength)*0.25
         if self.span < 1e-7:
             raise ValueError("Coincident or degenerate profiles.")
-        self.face = None
+        self.faces = []
         self.normal = None
+        self.implicit_plane=False
         if kind == "FixedDirection":
             self.normal = unit(face_ref)
             return
         if kind in ("Tangent to Face", "Perpendicular to Face"):
-            self.face = _support_face(face_ref, wire, obj, kind == "Tangent to Face")
-        if kind != "Free" and not self.face:
+            self.faces = _support_faces(face_ref, wire, obj)
+        if kind != "Free" and not self.faces:
             self.normal = plane_normal(wire, obj)
             if self.normal.dot(self.toward) < 0:
                 self.normal = -self.normal
+            if kind=="Tangent to Face":
+                self.implicit_plane=True
+                # Closed planar sketches behave like their filled planar
+                # support. This selects the same outward extension as a
+                # real patch face rather than an arbitrary direction.
+                if wire.isClosed():
+                    self.faces=[Part.Face(wire)]
 
-    def direction(self, p, tangent):
+    @property
+    def face(self):
+        # Existing fitting code uses this property only to ask if there is
+        # an actual support. Keep an explicit list for multi-face sections.
+        return self.faces[0] if self.faces else None
+
+    def support_at(self,p):
+        if not self.faces:return None
+        if len(self.faces)==1:return self.faces[0]
+        return min(self.faces,key=lambda f:distance(p,f))
+
+    def support_for_boundary(self,s,v):
+        if len(self.faces)<2:return self.face
+        a,b,_,_=s.bounds()
+        points=[s.value(a+(b-a)*i/6,v) for i in range(1,6)]
+        candidates=[f for f in self.faces if all(distance(p,f)<.001 for p in points)]
+        return candidates[0] if len(candidates)==1 else None
+
+    def normal_at(self,p,support=None):
+        support=support if support is not None else self.support_at(p)
+        if support is not None:
+            u,v=support.Surface.parameter(p)
+            n=unit(support.normalAt(u,v))
+            return -n if n.dot(self.toward)<0 else n
+        return self.normal
+
+    def direction(self, p, tangent, support=None):
         t = unit(tangent)
-        n = self.normal
-        if self.face:
-            u,v = self.face.Surface.parameter(p)
-            n = unit(self.face.normalAt(u,v))
-            if n.dot(self.toward) < 0:
-                n = -n
+        support=support if support is not None else self.support_at(p)
+        n=self.normal_at(p,support)
         if self.kind in ("Perpendicular to Face","FixedDirection"):
             return n
         cross = unit(n.cross(t))
@@ -117,9 +156,14 @@ class EndCondition:
                     cross = unit(radial)
             return unit(n*math.cos(self.angle) + cross*math.sin(self.angle))
         # Tangent extension: leave the support face, not back into it.
+        if support is None:
+            # Open planar sketches have no bounded support face. Orient the
+            # in-plane extension toward the projected next-section center.
+            if cross.dot(self.toward)<0:cross=-cross
+            return cross
         step = max(self.span*0.0001, 0.001)
-        plus = distance(p + cross*step, self.face)
-        minus = distance(p - cross*step, self.face)
+        plus = distance(p + cross*step, support)
+        minus = distance(p - cross*step, support)
         if abs(plus-minus) > step*0.1:
             if minus > plus:
                 cross = -cross
@@ -203,6 +247,7 @@ def _fit_row(s, condition, at_low, adjacent_v, tolerance):
     displacement = condition.span * condition.magnitude * knot_span / (s.VDegree * interval)
     if displacement < 1e-10:
         raise ValueError("End condition produces a zero derivative.")
+    support=condition.support_for_boundary(s,v)
     weights, basis = _basis(s, boundary)
     count = s.NbUPoles
     # A constant normal is exact and requires no numerical solve.
@@ -212,7 +257,7 @@ def _fit_row(s, condition, at_low, adjacent_v, tolerance):
         samples = max(31, 3*count)
         us = [a+(b-a)*i/(samples-1) for i in range(samples)]
         matrix = np.array([[curve.value(u).x for curve in basis] for u in us])
-        directions = [condition.direction(s.value(u,v),s.getDN(u,v,1,0))*displacement for u in us]
+        directions = [condition.direction(s.value(u,v),s.getDN(u,v,1,0),support)*displacement for u in us]
         rhs = np.array([[p.x,p.y,p.z] for p in directions])
         # Impose the two endpoint vectors exactly, keeping adjacent patch
         # seams aligned wherever end-condition directions are compatible.
@@ -239,12 +284,11 @@ def _fit_row(s, condition, at_low, adjacent_v, tolerance):
         u = a+(b-a)*i/32
         point = s.value(u,v)
         deriv = s.getDN(u,v,0,1)*(1 if at_low else -1)
-        expected = condition.direction(point,s.getDN(u,v,1,0))
+        expected = condition.direction(point,s.getDN(u,v,1,0),support)
         if deriv.Length < 1e-9:
             raise ValueError("An endpoint derivative became singular.")
-        if condition.face:
-            x,y=condition.face.Surface.parameter(point)
-            n=unit(condition.face.normalAt(x,y))
+        if condition.face or condition.implicit_plane:
+            n=condition.normal_at(point,support)
             surf_n=unit(s.normal(u,v))
             err=(1-abs(surf_n.dot(n))) if condition.kind=="Tangent to Face" else abs(surf_n.dot(n))
             allowed=(1-math.cos(math.radians(0.5))) if condition.kind=="Tangent to Face" else math.sin(math.radians(0.5))
@@ -268,9 +312,9 @@ def constrained_loft(base, wires, profiles, start_spec, end_spec, max_degree):
         low,high = (end,start) if reverse else (start,end)
         a,b,c,d = s.bounds()
         # Higher U degree and small knot spans fit varying support directions.
-        udegree = max(s.UDegree, 3 if any(x.kind!="Free" and (x.face or abs(x.angle)>1e-12) for x in (low,high)) else s.UDegree)
+        udegree = max(s.UDegree, 3 if any(x.kind!="Free" and (x.face or x.implicit_plane or abs(x.angle)>1e-12) for x in (low,high)) else s.UDegree)
         s.increaseDegree(udegree,max(s.VDegree,min_degree))
-        if udegree<5 and any(x.face or abs(x.angle)>1e-12 for x in (low,high)):
+        if udegree<5 and any(x.face or x.implicit_plane or abs(x.angle)>1e-12 for x in (low,high)):
             for k in (a+(b-a)*i/8 for i in range(1,8)):
                 s.insertUKnot(k,1,1e-10)
         if len(wires)>2:

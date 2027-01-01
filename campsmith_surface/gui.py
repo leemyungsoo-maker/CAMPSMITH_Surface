@@ -10,7 +10,7 @@ except ImportError:
     except ImportError:
         from PySide2 import QtCore, QtWidgets
 from . import icon_path
-from .loft import create_loft, profile_wire, normalize_refs, SurfaceLoft, connected_edge_names
+from .loft import create_loft, profile_wire, normalize_refs, SurfaceLoft, profile_edge_names
 from .segments import SPAN_MODES
 from .end_conditions import CONDITIONS
 
@@ -20,8 +20,8 @@ def chain_preference():
 
 
 def selection_chain(obj,sub,chain):
-    if chain and sub.startswith("Edge") and not obj.Shape.Faces:
-        return connected_edge_names(obj,sub)
+    if chain and sub.startswith("Edge"):
+        return profile_edge_names(obj,sub)
     return [sub] if sub else []
 
 
@@ -128,14 +128,15 @@ class EndControls:
         for widget in (self.face_label,self.pick,self.clear):
             widget.setEnabled(use_face)
         self.face_label.setText(self.face_ref[0].Label+" / "+", ".join(self.face_ref[1])
-                                if self.face_ref and self.face_ref[0] else "Automatic / none")
+                                if self.face_ref and self.face_ref[0] else "Automatic (adjacent faces / sketch plane)")
 
     def pick_face(self):
         refs=selected_faces(self.panel.doc,self.panel.obj)
-        if len(refs)!=1:
-            self.panel.status.setText("Select one support face in the 3D view.")
+        if not refs or len({obj.Name for obj,_ in refs})!=1:
+            self.panel.status.setText("Select support face(s) of one object in the 3D view.")
             return
-        self.face_ref=refs[0];self.panel.refresh()
+        self.face_ref=(refs[0][0],list(dict.fromkeys(n for _,names in refs for n in names)))
+        self.panel.refresh()
 
     def clear_face(self):
         self.face_ref=None;self.panel.refresh()
@@ -208,7 +209,7 @@ class LoftPanel:
         layout.addWidget(self.list)
         self.chain=QtWidgets.QCheckBox("Chain Selection")
         self.chain.setChecked(chain_preference())
-        self.chain.setToolTip("Click one edge of a sketch or wire to add its entire connected chain.")
+        self.chain.setToolTip("Click an edge of a sketch/wire or a naked surface boundary to select the complete connected profile.")
         layout.addWidget(self.chain)
         row = QtWidgets.QHBoxLayout()
         for title, action in (("Add selection", self.add_selection),
@@ -268,7 +269,7 @@ class LoftPanel:
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        hint = QtWidgets.QLabel("Chain ON: click an edge to add its connected profile. Chain OFF: select edges and Add selection.")
+        hint = QtWidgets.QLabel("Chain ON: click a sketch edge or free surface edge to add its connected profile. Chain OFF: select edges and Add selection.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
         for checkbox in (self.ruled, self.closed):
