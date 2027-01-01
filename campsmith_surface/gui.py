@@ -544,6 +544,5 @@ def register_commands():
     Gui.addCommand("CampsmithSurface_Sweep", MotionCommand("Sweep"))
     Gui.addCommand("CampsmithSurface_Revolve", MotionCommand("Revolve"))
 
-    from .offset_thickness_gui import WallCommand
-    Gui.addCommand("CampsmithSurface_Offset", WallCommand("Offset"))
-    Gui.addCommand("CampsmithSurface_Thickness", WallCommand("Thickness"))
+    # Offset and Thickness are the native Part commands, registered by PartGui.
+    # Keep the legacy FeaturePython modules for reading existing v0.10.0 files.

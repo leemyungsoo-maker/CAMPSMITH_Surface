@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.10.0 — Independent Offset Surface and Thickness, diametric internal curve filling, per-side symmetric Revolve, and G0/G1-only modelling dialogs.
+Version 0.10.1 — Use the original FreeCAD Part Offset and Thickness commands directly in the Edit Surface toolbar. Retains the 0.10.0 surface and continuity improvements.
 
 ## Install
 
@@ -177,7 +177,7 @@ Loft focuses on section profiles; guide rails belong to Surface Sweep.
    Patch generates one solid when the shell is closed. Join hides the source
    on acceptance but retains its parametric reference.
 5. Double-click the feature to edit. Select both cap faces of the closed solid
-   and run Campsmith Thickness to create an open-ended hollow solid.
+   and run Thickness (native Part command) to create an open-ended hollow solid.
 
 ## Stitch
 
@@ -199,7 +199,7 @@ select a Surface Loft and two independent Surface Patch features.
   parametric references; double-click Stitch to edit or recompute after a
   source changes. No source surfaces are deleted or moved.
 - For Thickness, select both cap faces of the resulting solid and use the
-  Campsmith **Thickness** operation, or apply Thickness directly to an open shell. Stitch is a topological operation, not
+  native Part **Thickness** command available in Edit Surface. Stitch is a topological operation, not
   a G1/G2 surface-blending or arbitrary gap-filling tool.
 
 ### Check Thickness
@@ -349,32 +349,24 @@ this release; native failures are reported without modifying the source.
 
 ## Offset Surface and Thickness
 
-Both commands are in Edit Surface and create linked, standalone features.
-No BaseFeature conversion or Part Design Body is required. Select a single
-connected surface or Stitch feature; for Thickness on a solid, select the
-faces to remove as openings. Loose surfaces must be stitched first.
+The Edit Surface toolbar uses the **original FreeCAD Part commands**
+(`Part_Offset` and `Part_Thickness`). These are the installed FreeCAD
+version's actual commands, not copies or new wrappers; their icons,
+selection rules, task panels, geometry algorithms, result types and
+validation are unchanged. No Part Design Body or BaseFeature is required.
+The native Thickness workflow expects a solid and selected opening faces.
+For a surface-built model, close the surface with Patch and Stitch first
+when required by the native command. Offset uses the native 3D Offset
+dialog, including **Fill offset**, which builds a solid wall from a suitable
+surface. Both native features keep their source as a parametric reference;
+the source may be hidden by the normal native visibility behavior.
 
-- **Offset Surface:** positive distance follows source normals; Reverse
-  changes the direction. The result is a surface (not a solid).
-- **Thickness:** enter total wall thickness and choose Positive normal,
-  Negative normal (default), or Symmetric (half the value per side).
-  Symmetric is available for surface inputs only. The result must be a
-  single positive-volume solid.
-- Both commands have an explicit Update preview button, optional Refine,
-  tolerance (default 0.0001 mm), and Hide source on OK. The preview
-  reports the method, detailed geometry check and actual BRep tolerance.
-  Corner options apply to direct offsets; native solid hollowing uses
-  its own corner settings.
-- Planes and complete circular cylinders use exact analytic geometry.
-  Other shapes use OCCT offset operations; an open shell may also use a
-  temporary cap-and-hollow fallback if the direct wall fails. No temporary
-  document features are added and the original normal direction is checked.
-  Invalid results and detailed BOP failures are rejected; general offsets
-  may still fail near small curvature radii, incompatible joints or
-  self-intersections. The actual kernel BRep tolerance can exceed the
-  requested working tolerance and is disclosed.
-- For subsequent rounding, use Campsmith Fillet directly on the new solid.
-  The workbench does not depend on Part Design command compatibility.
+The independent experimental Offset/Thickness commands introduced in
+0.10.0 are no longer offered in the normal toolbar/menu. Their Python
+feature and view-provider modules remain installed so existing saved
+features can still be loaded, recomputed and edited. No automatic migration
+or tolerance adjustment is performed. Further improvements will be
+driven by specific reproducible native Part failures.
 
 The G2/G3 choices have been removed from the Patch, Boundary and Blend
 Curve modelling dialogs for stability. Legacy files retain their saved
@@ -485,7 +477,7 @@ Datum-plane Mirror is tested after a plane-placement change. Qt/Coin
 task-panel and chain-highlight smoke checks use a simulated scene graph;
 Windows FreeCAD 26.3 interactive testing is still needed.
 
-### 0.10.0 additional validation
+### 0.10.0 additional validation (historical experimental commands)
 
 Tests cover the exact plane and complete cylinder operations, direct
 Thickness on a stitched two-face curved shell in all three directions,
@@ -506,3 +498,14 @@ BOP failures. No invalid solid is returned by the new Thickness command.
 Complex end treatments and nonanalytic surfaces still require further
 testing, including Windows FreeCAD 26.3. Part Design Fillet/Thickness
 compatibility is not a release criterion for the standalone commands.
+
+### 0.10.1 native command integration
+
+The toolbar uses the actual PartGui command IDs, without invoking the
+experimental FeaturePython solver or applying extra BOP rejection.
+Legacy modules and their tests are retained for file compatibility. The
+native solver's limitations are unchanged. The actual native dialogs were
+opened offscreen with Linux FreeCAD 1.0.0, and accepting Fill offset for
+a plane and Thickness for a box produced valid solids and preserved the
+source objects. 3D rendering and Windows interaction still require
+verification on the installed FreeCAD version.
