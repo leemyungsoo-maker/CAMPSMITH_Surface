@@ -10,9 +10,13 @@ class CampsmithSurfaceWorkbench(Workbench):
     def Initialize(self):
         from campsmith_surface import gui
         gui.register_commands()
-        commands = ["CampsmithSurface_Sketch", "CampsmithSurface_Loft", "CampsmithSurface_Extrude", "CampsmithSurface_BlendCurve", "CampsmithSurface_Patch", "CampsmithSurface_Boundary", "CampsmithSurface_Stitch"]
-        self.appendToolbar("Campsmith Surface", commands)
-        self.appendMenu("Campsmith Surface", commands)
+        curves = ["CampsmithSurface_Sketch", "CampsmithSurface_BlendCurve"]
+        create = ["CampsmithSurface_Loft", "CampsmithSurface_Extrude", "CampsmithSurface_Patch", "CampsmithSurface_Boundary"]
+        edit = ["CampsmithSurface_Stitch", "CampsmithSurface_Mirror", "CampsmithSurface_Fillet"]
+        self.appendToolbar("Campsmith Create Curve", curves)
+        self.appendToolbar("Campsmith Create Surface", create)
+        self.appendToolbar("Campsmith Edit Surface", edit)
+        self.appendMenu("Campsmith Surface", curves + create + edit)
 
     def GetClassName(self):
         return "Gui::PythonWorkbench"

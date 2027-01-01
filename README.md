@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.7.1 — Coplanar Extrude chains, G1 Patch/Boundary Surface fixes, unified surface shading and native Part Design Sketch.
+Version 0.8.0 — Boundary Surface internal curves, per-edge G2, normal-to-plane curve G1, edge labels, independent Mirror, edge Fillet, and separated toolbars.
 
 ## Install
 
@@ -263,24 +263,55 @@ Boundary Curves (sketches, standalone curves and 3D curves) and Boundary
 Edges (actual edges of existing faces). Chain Selection is optional and
 off by default so that individual edge constraints are easy to select.
 
-Each Boundary Edge has its own **G0** or **G1**
-setting. Curves always use G0 because they have no adjacent surface
-tangent plane. Tangent uses the unique face adjoining the selected edge
-and is checked at sampled points to 0.5 degrees. Ambiguous interior edges
-are rejected for Tangent; select a free edge or use an isolated support
-surface. The boundary must be followed within a sampled 0.0001 mm tolerance.
-Planar loops without conflicting tangent conditions produce an exact planar
-face; other loops use FreeCAD's native constrained filling. Invalid or
-incompatible conditions are reported rather than silently falling back to G0.
+Each Boundary Edge has its own **G0, G1 or G2** setting. G1 follows
+the unique adjacent face, with sampled tangent-angle verification to 0.5°.
+G2 also compares signed normal curvature in three directions, with a sampled
+absolute tolerance of 0.001/mm or 2% relative tolerance (whichever is greater).
+Ambiguous interior edges are rejected. The existing boundary solver tolerance
+is 0.0001 mm; native trimmed BRep tolerance can be larger, so a successful
+preview is not a guarantee of machining precision or Thickness.
 
-The result is one editable, uncapped surface. No guide curves, interior
-constraints, G2, holes, or multiple loops in this first version. Use Stitch
-to join the result to other surface objects. Patch remains the quick cap
-command (including its global G0/G1/G2 and optional Join).
+Selected surface edges are labeled with their actual Edge numbers in the
+3D view while the panel is active. Selecting a table row highlights that edge.
+Labels are transient. If two objects have the same edge number, the object
+label is included in the marker.
+
+Select one or more planar Boundary Curves in the list and click **Curve G1
+⟂ plane** to constrain the face against a virtual extrusion normal to the
+curve plane; the support is not a document feature. Click Curve G0 to reset.
+Choose **Add internal selection** to add one or more independent shape
+constraints without adding them to the closed boundary. The common spoon
+case (a circular/elliptic rim and symmetric diametric circular arc) uses an
+exact surface of revolution or its affine transform. General internal
+curves use native non-boundary filling constraints; the sampled curve must
+actually lie on the returned face. An incompatible network is rejected.
+
+A regularized exact-line support ribbon is tried for straight edges on
+previous trimmed B-spline surfaces if direct native G1 filling fails. The
+new result is checked against the *original* adjacent face, not merely the
+ribbon. No G0 downgrade or larger solver tolerance is used.
+
+The result is one editable uncapped surface. Holes and multiple outer loops
+are not supported. Existing saved Boundary Surface G1 properties are retained.
+
+## Mirror and Fillet
+
+**Mirror** creates a separate parametric surface or solid, previews the result
+on XY/XZ/YZ or a selected planar face, and supports normal offset. The source
+is retained at the same tree level; it is not claimed as a child. The mirror
+remains linked to the source.
+
+**Fillet** rounds shared edges of one existing solid or open surface shell
+using FreeCAD's native fillet operation. Select the edges, set the radius,
+and inspect the live preview. The source can be hidden on acceptance. General
+full-round (three-face) and pointed-vertex fillets are not implemented in
+this release; native failures are reported without modifying the source.
+
+Toolbars are separated into Create Curve, Create Surface, and Edit Surface.
 
 ## Testing
 
-44 automated geometry/regression tests pass with the installed Linux
+48 automated geometry/regression tests pass with the installed Linux
 FreeCAD 1.0.0 engine. They cover existing Loft and Blend Curve cases, exact
 straight-span geometry within tolerance, source positions, G1 tangent planes,
 Patch G0/G1/G2, save/reload, Stitch (separate caps, open/closed shells,
@@ -341,6 +372,27 @@ python -m unittest discover -s tests -v
 The Qt panel interactions (including both new commands) and scene graph labels were tested offscreen
 with real FreeCAD geometry and a mocked GUI. Actual toolbars, view picking,
 and marker appearance in Windows FreeCAD 26.3 still need verification.
+
+### 0.8.0 additional validation
+
+The four new regression tests cover a spoon-shaped elliptical rim and internal
+arc with save/reopen, circular G2 cap and stitched solid, virtual curve support
+and regularized line support, Mirror on solids and shells, and native edge
+Fillet on a solid and an open shell. The affine elliptical bowl is valid by
+the basic kernel check, with sampled curves matching within 0.0001 mm; detailed
+BOP can report GeomAbs_C0 on its rational spline conversion. General internal
+curve networks and complex G2 remain dependent on native solver convergence.
+
+The user's privately supplied chained Boundary Surface example was reproduced
+from saved source geometry: three and four G1 edge constraints generate valid
+faces with sampled tangent errors below 0.5°, using a regularized ribbon.
+Both results Stitch into a valid open shell with 22 free edges, but detailed
+BOP reports InvalidCurveOnSurface. Native maximum BRep tolerance remains
+about 0.0023 mm (shown in the task panel). The source is incomplete, so final
+Thickness cannot be certified. The G2 tubular cap stitched solid passes
+detailed BOP; ±1 mm Thickness removing the flat end produces basic-valid
+solids but detailed BOP reports InvalidCurveOnSurface. No private model was
+added to the public repository.
 
 ## License
 

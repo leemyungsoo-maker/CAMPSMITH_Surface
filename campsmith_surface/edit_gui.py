@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Live editable Mirror and edge Fillet panels."""
+import FreeCAD as App
+import FreeCADGui as Gui
+from .gui import QtWidgets,subobject_ref
+from .edit import PLANES,create_mirror,create_fillet
+from . import icon_path,SURFACE_COLOR,SURFACE_LINE_COLOR
+
+
+def selection(doc,exclude=None):
+    out=[]
+    for sel in Gui.Selection.getSelectionEx():
+        if not sel.Object or sel.Object.Document!=doc:continue
+        for name in sel.SubElementNames or [""]:
+            obj,sub=subobject_ref(sel.Object,name)
+            if obj!=exclude and obj.Document==doc and hasattr(obj,"Shape") and obj.Shape.Faces:
+                out.append((obj,sub))
+    return out
+
+
+class EditPanel:
+    def __init__(self,obj,kind):
+        self.obj,self.doc,self.kind=obj,obj.Document,kind
+        self.finished=False;self.hidden={}
+        self.form=QtWidgets.QWidget();self.form.setWindowTitle(kind)
+        layout=QtWidgets.QVBoxLayout(self.form)
+        self.source=QtWidgets.QLabel();self.source.setWordWrap(True);layout.addWidget(self.source)
+        btn=QtWidgets.QPushButton("Use selected "+("object" if kind=="Mirror" else "edges"));btn.clicked.connect(self.pick);layout.addWidget(btn)
+        form=QtWidgets.QFormLayout();layout.addLayout(form)
+        if kind=="Mirror":
+            self.mode=QtWidgets.QComboBox();self.mode.addItems(PLANES);self.mode.setCurrentIndex(PLANES.index(str(obj.Plane)))
+            form.addRow("Plane",self.mode)
+            self.offset=QtWidgets.QDoubleSpinBox();self.offset.setRange(-1e6,1e6);self.offset.setDecimals(3);self.offset.setSuffix(" mm");self.offset.setValue(obj.Offset.Value)
+            form.addRow("Offset",self.offset)
+            self.face=QtWidgets.QLabel();self.face.setWordWrap(True);form.addRow("Support",self.face)
+            btn=QtWidgets.QPushButton("Use selected planar face");btn.clicked.connect(self.pick_face);layout.addWidget(btn)
+            self.mode.currentIndexChanged.connect(self.refresh);self.offset.valueChanged.connect(self.refresh)
+        else:
+            self.radius=QtWidgets.QDoubleSpinBox();self.radius.setRange(.001,1e5);self.radius.setDecimals(3);self.radius.setSuffix(" mm");self.radius.setValue(obj.Radius.Value);form.addRow("Radius",self.radius)
+            self.hide=QtWidgets.QCheckBox("Hide source on OK");self.hide.setChecked(True);layout.addWidget(self.hide)
+            self.radius.valueChanged.connect(self.refresh)
+        self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
+        self.refresh()
+
+    def getStandardButtons(self):
+        buttons=QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel
+        return int(getattr(buttons,"value",buttons))
+
+    def pick(self):
+        refs=selection(self.doc,self.obj)
+        if not refs or len({o.Name for o,_ in refs})!=1:
+            self.status.setText("Select geometry from one source object.");return
+        if self.kind=="Mirror":self.obj.Source=refs[0][0]
+        else:
+            names=list(dict.fromkeys(n for _,n in refs if n.startswith("Edge")))
+            if not names:self.status.setText("Select edges.");return
+            self.restore_sources();self.obj.Edges=(refs[0][0],names)
+        self.refresh()
+
+    def pick_face(self):
+        refs=[(o,n) for o,n in selection(self.doc,self.obj) if n.startswith("Face")]
+        if len(refs)!=1:self.status.setText("Select one planar face.");return
+        self.obj.PlaneFace=(refs[0][0],[refs[0][1]]);self.mode.setCurrentIndex(3);self.refresh()
+
+    def refresh(self,*_):
+        if self.kind=="Mirror":
+            self.obj.Plane=self.mode.currentText();self.obj.Offset=self.offset.value()
+            self.source.setText(self.obj.Source.Label if self.obj.Source else "No source")
+            ref=self.obj.PlaneFace
+            self.face.setText(ref[0].Label+" / "+", ".join(ref[1]) if ref and ref[0] else "None")
+        else:
+            self.obj.Radius=self.radius.value();ref=self.obj.Edges
+            self.source.setText(ref[0].Label+" / "+", ".join(ref[1]) if ref and ref[0] else "No edges")
+        self.doc.recompute()
+        self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
+        if self.kind=="Fillet":
+            ref=self.obj.Edges
+            if self.valid and ref and ref[0]:
+                o=ref[0]
+                if o.Name not in self.hidden:self.hidden[o.Name]=o.ViewObject.Visibility
+                o.ViewObject.Visibility=False
+            else:self.restore_sources()
+        self.status.setText(self.kind+" preview ready" if self.valid else self.obj.StatusMessage)
+
+    def restore_sources(self):
+        for name,visible in self.hidden.items():
+            obj=self.doc.getObject(name)
+            if obj and obj.ViewObject:obj.ViewObject.Visibility=visible
+        self.hidden.clear()
+
+    def accept(self):
+        self.refresh()
+        if not self.valid:return False
+        if self.kind=="Fillet" and self.hide.isChecked() and self.obj.Edges:
+            self.obj.Edges[0].ViewObject.Visibility=False
+        if self.kind=="Fillet" and not self.hide.isChecked():self.restore_sources()
+        self.finished=True;self.doc.commitTransaction();Gui.Control.closeDialog();return True
+
+    def reject(self):
+        if not self.finished:self.finished=True;self.restore_sources();self.doc.abortTransaction();self.doc.recompute()
+        Gui.Control.closeDialog();return True
+
+
+class EditViewProvider:
+    def __init__(self,vobj,kind):
+        self.kind=kind;vobj.Proxy=self;vobj.ShapeColor=SURFACE_COLOR;vobj.LineColor=SURFACE_LINE_COLOR
+    def getIcon(self):return icon_path(self.kind.lower()+".svg")
+    def claimChildren(self):return []
+    def doubleClicked(self,vobj):
+        if Gui.Control.activeDialog():return False
+        obj=vobj.Object;obj.Document.openTransaction("Edit "+self.kind)
+        try:Gui.Control.showDialog(EditPanel(obj,self.kind))
+        except Exception:obj.Document.abortTransaction();raise
+        return True
+    def dumps(self):return self.kind
+    def loads(self,state):self.kind=state or "Mirror"
+
+
+class EditCommand:
+    def __init__(self,kind):self.kind=kind
+    def GetResources(self):
+        return {"Pixmap":icon_path(self.kind.lower()+".svg"),"MenuText":self.kind,
+                "ToolTip":"Mirror a surface or solid with live preview" if self.kind=="Mirror" else "Round shared edges of a surface or solid"}
+    def IsActive(self):return App.ActiveDocument is not None and not Gui.Control.activeDialog()
+    def Activated(self):
+        doc=App.ActiveDocument
+        if not doc or Gui.Control.activeDialog():return
+        doc.openTransaction("Create "+self.kind)
+        try:
+            refs=selection(doc);source=refs[0][0] if refs and len({o.Name for o,_ in refs})==1 else None
+            if self.kind=="Mirror":obj=create_mirror(doc,source)
+            else:obj=create_fillet(doc,(source,[n for _,n in refs if n.startswith("Edge")]) if source else None)
+            EditViewProvider(obj.ViewObject,self.kind);Gui.Control.showDialog(EditPanel(obj,self.kind))
+        except Exception as exc:
+            doc.abortTransaction();App.Console.PrintError("Campsmith "+self.kind+": "+str(exc)+"\n")

@@ -529,3 +529,7 @@ def register_commands():
 
     from .boundary_gui import BoundaryCommand
     Gui.addCommand("CampsmithSurface_Boundary", BoundaryCommand())
+
+    from .edit_gui import EditCommand
+    Gui.addCommand("CampsmithSurface_Mirror", EditCommand("Mirror"))
+    Gui.addCommand("CampsmithSurface_Fillet", EditCommand("Fillet"))
