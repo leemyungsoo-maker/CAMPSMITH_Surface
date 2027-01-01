@@ -10,7 +10,8 @@ except ImportError:
     except ImportError:
         from PySide2 import QtCore, QtWidgets
 from . import icon_path
-from .loft import create_loft, profile_wire, normalize_refs
+from .loft import create_loft, profile_wire, normalize_refs, SurfaceLoft
+from .end_conditions import CONDITIONS
 
 
 def selected_profiles(doc, exclude=None):
@@ -51,10 +52,94 @@ def selected_profiles(doc, exclude=None):
     return refs
 
 
+def subobject_ref(source, name):
+    if "." in name:
+        prefix, sub = name.rsplit(".",1)
+        target = source.getSubObject(prefix+".",1)
+        if target is not None and hasattr(target,"Document"):
+            return target,sub
+    return source,name
+
+
+def selected_faces(doc,exclude=None):
+    result=[]
+    for sel in Gui.Selection.getSelectionEx():
+        if not sel.Object or sel.Object.Document != doc:
+            continue
+        for name in sel.SubElementNames:
+            obj,sub=subobject_ref(sel.Object,name)
+            if obj != exclude and sub.startswith("Face"):
+                result.append((obj,[sub]))
+    return result
+
+
+class EndControls:
+    def __init__(self, panel, prefix, layout):
+        self.panel,self.prefix=panel,prefix
+        obj=panel.obj
+        box=QtWidgets.QGroupBox(prefix+" Condition")
+        grid=QtWidgets.QFormLayout(box)
+        self.condition=QtWidgets.QComboBox()
+        self.condition.addItems(CONDITIONS)
+        self.condition.setCurrentText(str(getattr(obj,prefix+"Condition")))
+        grid.addRow("Type",self.condition)
+        self.magnitude=QtWidgets.QDoubleSpinBox()
+        self.magnitude.setDecimals(2);self.magnitude.setRange(0.01,100.0)
+        self.magnitude.setSingleStep(0.1);self.magnitude.setValue(getattr(obj,prefix+"Magnitude"))
+        grid.addRow("Magnitude",self.magnitude)
+        self.angle=QtWidgets.QDoubleSpinBox()
+        self.angle.setDecimals(1);self.angle.setRange(-89,89);self.angle.setSuffix("°")
+        self.angle.setValue(getattr(obj,prefix+"Angle"))
+        grid.addRow("Angle",self.angle)
+        self.face_ref=getattr(obj,prefix+"Face")
+        self.face_label=QtWidgets.QLabel();self.face_label.setWordWrap(True)
+        grid.addRow("Support face",self.face_label)
+        self.pick=QtWidgets.QPushButton("Use selected face")
+        self.clear=QtWidgets.QPushButton("Clear")
+        row=QtWidgets.QHBoxLayout();row.addWidget(self.pick);row.addWidget(self.clear)
+        grid.addRow(row)
+        self.pick.clicked.connect(self.pick_face)
+        self.clear.clicked.connect(self.clear_face)
+        self.condition.currentIndexChanged.connect(panel.refresh)
+        self.magnitude.valueChanged.connect(panel.refresh)
+        self.angle.valueChanged.connect(panel.refresh)
+        layout.addWidget(box)
+        self.update_state()
+
+    def update_state(self):
+        kind=self.condition.currentText()
+        self.magnitude.setEnabled(kind!="Free")
+        self.angle.setEnabled(kind=="Direction")
+        use_face=kind in ("Tangent to Face","Perpendicular to Face")
+        for widget in (self.face_label,self.pick,self.clear):
+            widget.setEnabled(use_face)
+        self.face_label.setText(self.face_ref[0].Label+" / "+", ".join(self.face_ref[1])
+                                if self.face_ref and self.face_ref[0] else "Automatic / none")
+
+    def pick_face(self):
+        refs=selected_faces(self.panel.doc,self.panel.obj)
+        if len(refs)!=1:
+            self.panel.status.setText("Select one support face in the 3D view.")
+            return
+        self.face_ref=refs[0];self.panel.refresh()
+
+    def clear_face(self):
+        self.face_ref=None;self.panel.refresh()
+
+    def write(self):
+        obj=self.panel.obj;prefix=self.prefix
+        setattr(obj,prefix+"Condition",self.condition.currentText())
+        setattr(obj,prefix+"Magnitude",self.magnitude.value())
+        setattr(obj,prefix+"Angle",self.angle.value())
+        setattr(obj,prefix+"Face",self.face_ref if self.face_ref else None)
+        self.update_state()
+
+
 class LoftPanel:
     def __init__(self, obj, is_new=False):
         self.obj, self.doc = obj, obj.Document
         self.is_new = is_new
+        SurfaceLoft.add_end_properties(obj)
         self.finished = False
         self.refs = [(source, list(names)) for source, names in obj.Profiles]
         self.form = QtWidgets.QWidget()
@@ -63,6 +148,7 @@ class LoftPanel:
         layout.addWidget(QtWidgets.QLabel("Profiles (in loft order)"))
         self.list = QtWidgets.QListWidget()
         self.list.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        self.list.setMaximumHeight(120)
         layout.addWidget(self.list)
         row = QtWidgets.QHBoxLayout()
         for title, action in (("Add selection", self.add_selection),
@@ -91,6 +177,8 @@ class LoftPanel:
         self.degree.setValue(obj.MaxDegree)
         degree.addWidget(self.degree)
         layout.addLayout(degree)
+        self.start_controls=EndControls(self,"Start",layout)
+        self.end_controls=EndControls(self,"End",layout)
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -157,6 +245,8 @@ class LoftPanel:
         self.obj.Ruled = self.ruled.isChecked()
         self.obj.ClosedLoft = self.closed.isChecked()
         self.obj.MaxDegree = self.degree.value()
+        self.start_controls.write()
+        self.end_controls.write()
         self.doc.recompute()
         self.valid = (self.obj.StatusMessage == "OK" and
                       not self.obj.Shape.isNull())
@@ -240,3 +330,5 @@ class LoftCommand:
 
 def register_commands():
     Gui.addCommand("CampsmithSurface_Loft", LoftCommand())
+    from .blend_gui import BlendCommand
+    Gui.addCommand("CampsmithSurface_BlendCurve", BlendCommand())

@@ -2,6 +2,7 @@
 """FreeCAD-native parametric surface loft. No external modelling engine."""
 import FreeCAD as App
 import Part
+from .end_conditions import CONDITIONS, constrained_loft
 
 
 def _world_shape(obj, subname):
@@ -49,7 +50,8 @@ def profile_wire(obj, subnames=()):
     return wire
 
 
-def build_surface(profiles, ruled=False, closed=False, max_degree=5):
+def build_surface(profiles, ruled=False, closed=False, max_degree=5,
+                  start_spec=("Free",1.0,0.0,None), end_spec=("Free",1.0,0.0,None)):
     """Return a non-solid loft in the order of the provided references."""
     if len(profiles) < 2:
         raise ValueError("Select at least two profiles.")
@@ -72,6 +74,10 @@ def build_surface(profiles, ruled=False, closed=False, max_degree=5):
     if len({wire.isClosed() for wire in wires}) != 1:
         raise ValueError("Do not mix open and closed profiles.")
     shape = Part.makeLoft(wires, False, bool(ruled), bool(closed), int(max_degree))
+    if start_spec[0] != "Free" or end_spec[0] != "Free":
+        if ruled or closed:
+            raise ValueError("End conditions require a smooth, non-closed loft.")
+        shape = constrained_loft(shape, wires, profiles, start_spec, end_spec, int(max_degree))
     if shape.isNull() or not shape.Faces or shape.Solids or not shape.isValid():
         raise ValueError("The loft failed to create a valid surface.")
     return shape
@@ -92,12 +98,35 @@ class SurfaceLoft:
         obj.addProperty("App::PropertyString", "StatusMessage", "Loft",
                         "Last modelling result.")
         obj.setEditorMode("StatusMessage", 1)
+        self.add_end_properties(obj)
         obj.Proxy = self
+
+    @staticmethod
+    def add_end_properties(obj):
+        for prefix in ("Start", "End"):
+            if prefix+"Condition" not in obj.PropertiesList:
+                obj.addProperty("App::PropertyEnumeration", prefix+"Condition", "End Conditions",
+                                "Boundary condition at this end.")
+                setattr(obj, prefix+"Condition", list(CONDITIONS))
+                setattr(obj, prefix+"Condition", "Free")
+                obj.addProperty("App::PropertyFloatConstraint", prefix+"Magnitude", "End Conditions",
+                                "Relative strength of endpoint derivative.")
+                setattr(obj, prefix+"Magnitude", (1.0,0.01,100.0,0.1))
+                obj.addProperty("App::PropertyFloatConstraint", prefix+"Angle", "End Conditions",
+                                "Direction angle from the profile normal (degrees).")
+                setattr(obj, prefix+"Angle", (0.0,-89.0,89.0,1.0))
+                obj.addProperty("App::PropertyLinkSub", prefix+"Face", "End Conditions",
+                                "Optional supporting face for tangent or perpendicular condition.")
+
+    def onDocumentRestored(self, obj):
+        self.add_end_properties(obj)
 
     def execute(self, obj):
         try:
             result = build_surface(obj.Profiles, obj.Ruled, obj.ClosedLoft,
-                                   obj.MaxDegree)
+                                   obj.MaxDegree,
+                                   (str(obj.StartCondition),obj.StartMagnitude,obj.StartAngle,obj.StartFace),
+                                   (str(obj.EndCondition),obj.EndMagnitude,obj.EndAngle,obj.EndFace))
             obj.Shape = result
             obj.StatusMessage = "OK"
         except Exception as exc:

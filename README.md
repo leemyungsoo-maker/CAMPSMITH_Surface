@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.1.0 — Surface Loft.
+Version 0.2.0 — Surface Loft with end conditions; Blend Curve.
 
 ## Install
 
@@ -29,12 +29,62 @@ from one source object for a section. Use a different source object per section.
 Closed loft joins the final section back to the first; it needs at least three
 sections. The input curves remain visible and can be hidden manually.
 
-Guide rails, explicit tangent/curvature constraints, seam control, multiple
-loops per profile, and edge-to-edge matching controls are not implemented yet.
-The loft calls FreeCAD's Part.makeLoft (Open CASCADE) and does not require MITCAD.
+### Start and End Conditions
 
-Test target: FreeCAD 26.3 on Windows. Geometry tests passed with the installed Linux FreeCAD 1.0.0
-engine (six tests; see tests/test_loft.py); actual Windows GUI testing is still required.
+Each end is independently configurable:
+
+- **Free**: unchanged native FreeCAD loft.
+- **Direction**: leave a planar profile along its normal, with an optional
+  Angle (signed tilt in degrees) and Magnitude (relative derivative strength).
+- **Tangent to Face**: leave a support face in its tangent plane (G1).
+- **Perpendicular to Face**: leave its normal, or the profile-plane normal
+  if there is no support face.
+
+For a face condition, select the support face in the 3D view and click
+**Use selected face** in the corresponding Start or End group. A unique
+adjacent face may be selected automatically; if two faces touch the edge,
+select the intended one explicitly. For model edges the condition must
+refer to a face containing the complete endpoint profile.
+
+The algorithm modifies the native loft's NURBS endpoint derivatives; for
+three or more sections, it uses local control-row adjustment and checks
+that the original sections stay on the output. The direction check and
+face continuity check use additional sampled points, with 0.5° angular
+tolerance. Complex support surfaces or incompatible seams may be rejected
+rather than silently returning an unconstrained result. Requires the
+NumPy module included with normal FreeCAD distributions for varying
+derivative fields. Smooth (G2) loft-to-face constraints, guides, point
+profiles and explicit seam/matching controls are not implemented yet.
+Ruled/closed lofts require Free ends.
+
+## Blend Curve
+
+Click **Blend Curve** and pick two edges near the intended endpoints,
+or Ctrl-select the edges before running the command. Each connection has
+its own settings:
+
+- Position (0–1) along the edge, plus Other endpoint shortcut.
+- Continuity: G0 Position, G1 Tangent (default), G2 Curvature or G3 Curvature rate.
+- Magnitude (relative tangent size) and Reverse tangent.
+- Live preview and transient endpoint markers; edit by double-clicking
+  the feature in the tree.
+
+Uses FreeCAD's Surface.BlendPoint/BlendCurve engine, not an external
+application. Can join edges on the same or different source objects and
+3D edges on different planes. Select specific edges, or a single-edge
+curve feature. An output Blend Curve can be used as a curve profile by Loft.
+
+Guide-rail support in Loft is a future feature.
+
+## Testing
+
+13 automated geometry/regression tests pass with the installed Linux
+FreeCAD 1.0.0 engine. They include tangent/perpendicular face tests,
+endpoint curvature tests, intermediate profile preservation, magnitude
+changes, save/reload and migration from v0.1. The Qt panel interactions
+were tested offscreen with real FreeCAD document objects and a mocked GUI.
+Actual interaction in Windows FreeCAD 26.3 (including 3D picking and
+markers) still needs verification.
 
 ## License
 
