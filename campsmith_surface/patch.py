@@ -288,9 +288,16 @@ def constrained_filling(wire,edges,supports,orders,internal=()):
         from .profile_network import diametric_profile_filling
         profile=diametric_profile_filling(edges,internal)
         if profile is not None:return profile
+        from .cross_profile import crossing_profile_filling
+        crossing=crossing_profile_filling(edges,internal)
+        if crossing is not None:return crossing
         from .curve_network import elliptic_network
         network=elliptic_network(edges,internal)
         if network is not None:return network
+    if internal and not any(o>1 for o in orders):
+        from .guided_region import guided_region_filling
+        region=guided_region_filling(edges,internal,supports,orders)
+        if region is not None:return region
     # Rebind every non-G0 constraint to the *actual* support face edge.
     # Do not invoke MakeFilling with mismatched edge/face topology.
     bound=[]

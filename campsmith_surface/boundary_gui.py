@@ -2,7 +2,7 @@
 """Minimal Boundary Surface panel: curves, edges, and per-edge tangency."""
 import FreeCAD as App
 import FreeCADGui as Gui
-from .gui import QtWidgets, subobject_ref, ProfileLabels
+from .gui import QtCore, QtWidgets, subobject_ref, ProfileLabels
 from .patch_gui import selected_boundary
 from .patch import boundary_chain
 from .boundary import create_boundary, SurfaceBoundary
@@ -25,8 +25,9 @@ def _flat(refs):
 def _group(refs):
     groups=[]
     for obj,name in refs:
-        existing=next((r for r in groups if r[0]==obj),None)
-        if existing:existing[1].append(name)
+        # Only merge consecutive picks. LinkSubList supports repeated objects,
+        # so interleaved picks retain their order after saving and reopening.
+        if groups and groups[-1][0]==obj:groups[-1][1].append(name)
         else:groups.append((obj,[name]))
     return groups
 
@@ -42,7 +43,7 @@ class EdgeLabels(ProfileLabels):
         try:
             self.root.removeAllChildren()
             pick=c.SoPickStyle();pick.style.setValue(c.SoPickStyle.UNPICKABLE);self.root.addChild(pick)
-            for obj,name in refs:
+            for number,(obj,name) in enumerate(refs,1):
                 e=_world_shape(obj,name);p=e.valueAt((e.FirstParameter+e.LastParameter)/2)
                 node=c.SoSeparator();m=c.SoMaterial()
                 active=(obj,name) in selected
@@ -57,9 +58,8 @@ class EdgeLabels(ProfileLabels):
                     for child in (style,coords,line):node.addChild(child)
                 trans=c.SoTranslation();trans.translation.setValue(p.x,p.y,p.z)
                 font=c.SoFont();font.name.setValue("Arial:Bold");font.size.setValue(22.)
-                label=c.SoText2();num=name[4:]
-                if sum(other==name for _,other in refs)>1:num=obj.Label+" "+num
-                label.string.setValue(num);label.justification.setValue(c.SoText2.CENTER)
+                label=c.SoText2()
+                label.string.setValue(str(number));label.justification.setValue(c.SoText2.CENTER)
                 for child in (trans,font,label):node.addChild(child)
                 self.root.addChild(node)
         except Exception:pass
@@ -73,14 +73,14 @@ class BoundaryPanel:
         self.tangents=_flat(obj.TangentEdges);self.curvatures=_flat(obj.CurvatureEdges)
         self.internal=_flat(obj.InternalCurves);self.curve_tangents=_flat(obj.TangentCurves)
         self.labels=EdgeLabels();self.overlay=ChainOverlay()
-        self.finished=False;self.observing=False
+        self.finished=False;self.observing=False;self.calculating=False
         self.form=QtWidgets.QWidget();self.form.setWindowTitle("Boundary Surface")
         layout=QtWidgets.QVBoxLayout(self.form)
         boundary_box=QtWidgets.QGroupBox("Boundary");outer=QtWidgets.QVBoxLayout(boundary_box);layout.addWidget(boundary_box)
         outer.addWidget(QtWidgets.QLabel("Boundary Curves"))
-        self.curve_table=self.table("Curve",110);outer.addWidget(self.curve_table)
+        self.curve_table=self.table("Curve");outer.addWidget(self.curve_table)
         outer.addWidget(QtWidgets.QLabel("Boundary Edges"))
-        self.edge_table=self.table("Edge",150);outer.addWidget(self.edge_table)
+        self.edge_table=self.table("Edge");outer.addWidget(self.edge_table)
         self.curve_table.itemSelectionChanged.connect(self.update_labels);self.edge_table.itemSelectionChanged.connect(self.update_labels)
         self.chain=QtWidgets.QCheckBox("Chain Selection");self.chain.setChecked(False);outer.addWidget(self.chain)
         self.chain.toggled.connect(self.removePreselection)
@@ -108,56 +108,79 @@ class BoundaryPanel:
         return int(getattr(buttons,"value",buttons))
 
     @staticmethod
-    def table(label,height):
+    def table(label):
         table=QtWidgets.QTableWidget(0,2);table.setHorizontalHeaderLabels([label,"Continuity"])
-        table.verticalHeader().hide();table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        table.verticalHeader().show();table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         table.horizontalHeader().setSectionResizeMode(0,QtWidgets.QHeaderView.Stretch)
         table.horizontalHeader().setSectionResizeMode(1,QtWidgets.QHeaderView.Fixed)
-        sample=QtWidgets.QComboBox();sample.addItems(["G0","G1"]);table.setColumnWidth(1,max(76,sample.sizeHint().width()+12))
-        table.setMaximumHeight(height);return table
+        sample=QtWidgets.QPushButton("Calc...");table.setColumnWidth(1,max(76,sample.sizeHint().width()+12))
+        table.setFixedHeight(150);return table
 
     def sync(self):
         self.internal_list.clear()
         for obj,name in self.internal:self.internal_list.addItem(obj.Label+" / "+name)
         for table,refs,curve in ((self.curve_table,self.curves,True),(self.edge_table,self.edges,False)):
             table.blockSignals(True);table.setRowCount(0);table.setRowCount(len(refs))
+            start=1 if curve else len(self.curves)+1
+            table.setVerticalHeaderLabels([str(start+i) for i in range(len(refs))])
             for i,ref in enumerate(refs):
                 obj,name=ref
                 table.setItem(i,0,QtWidgets.QTableWidgetItem(obj.Label+" / "+name))
-                mode=QtWidgets.QComboBox();mode.addItems(["G0","G1"])
-                if curve:
-                    mode.setToolTip("G1 uses a virtual support perpendicular to the curve plane.")
-                    mode.setCurrentIndex(int(ref in self.curve_tangents))
-                    mode.currentIndexChanged.connect(lambda value,r=ref:self.set_curve_mode(r,value))
-                else:
-                    if ref in self.curvatures:
-                        mode.addItem("Legacy G2");mode.setCurrentIndex(2)
-                        mode.model().item(2).setEnabled(False)
-                    else:mode.setCurrentIndex(int(ref in self.tangents))
-                    mode.currentIndexChanged.connect(lambda value,r=ref:self.set_tangent(r,value))
-                mode.activated.connect(lambda _,row=i,t=table:t.selectRow(row))
+                mode=QtWidgets.QPushButton(self.continuity_label(ref,curve))
+                tip="Click to toggle G0 / G1."
+                if curve:tip+=" G1 uses a virtual support perpendicular to the curve plane."
+                elif ref in self.curvatures:tip="Legacy G2: click to explicitly change to G0."
+                mode.setToolTip(tip)
+                mode.clicked.connect(lambda _=False,r=ref,c=curve,t=table,row=i,b=mode:self.toggle_continuity(r,c,t,row,b))
                 table.setCellWidget(i,1,mode)
             table.blockSignals(False)
 
-    def set_tangent(self,ref,value):
-        if ref not in self.edges:return
-        if ref in self.tangents:self.tangents.remove(ref)
-        if ref in self.curvatures:self.curvatures.remove(ref)
-        if value==1:self.tangents.append(ref)
-        self.refresh()
+    def continuity_label(self,ref,curve):
+        if not curve and ref in self.curvatures:return "G2"
+        return "G1" if ref in (self.curve_tangents if curve else self.tangents) else "G0"
+
+    def toggle_continuity(self,ref,curve,table,row,button):
+        if self.finished or self.calculating:return
+        if ref not in (self.curves if curve else self.edges):return
+        previous=(list(self.curve_tangents),list(self.tangents),list(self.curvatures))
+        old=self.continuity_label(ref,curve)
+        table.selectRow(row)
+        self.calculating=True
+        button.setText("Calc...")
+        self.form.setEnabled(False)
+        self.status.setText("Calculating continuity...")
+        button.repaint();self.status.repaint()
+        try:
+            # Paint the state before the synchronous OCCT calculation while
+            # excluding additional mouse/keyboard events.
+            flag=getattr(QtCore.QEventLoop,"ExcludeUserInputEvents",None)
+            if flag is None:flag=QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents
+            QtWidgets.QApplication.processEvents(flag)
+            target=self.curve_tangents if curve else self.tangents
+            if ref in target:target.remove(ref)
+            if not curve and ref in self.curvatures:self.curvatures.remove(ref)
+            if old=="G0":target.append(ref)
+            self.refresh()
+            if not self.valid and old!="G2":
+                message=self.status.text()
+                self.curve_tangents,self.tangents,self.curvatures=previous
+                self.refresh()
+                self.status.setText("Continuity unchanged — "+message)
+        except Exception as exc:
+            self.curve_tangents,self.tangents,self.curvatures=previous
+            self.refresh()
+            self.status.setText("Continuity unchanged — "+str(exc))
+        finally:
+            button.setText(self.continuity_label(ref,curve))
+            self.form.setEnabled(True);self.calculating=False
 
     def update_labels(self,*_):
         selected=[]
         for table,refs in ((self.curve_table,self.curves),(self.edge_table,self.edges)):
             selected.extend(refs[i] for i in {idx.row() for idx in table.selectedIndexes()} if i<len(refs))
         self.labels.update_edges(self.curves+self.edges,selected)
-
-    def set_curve_mode(self,ref,value):
-        if value and ref not in self.curve_tangents:self.curve_tangents.append(ref)
-        elif not value and ref in self.curve_tangents:self.curve_tangents.remove(ref)
-        self.refresh()
 
     def setPreselection(self,docname,objname,subname,*_):
         self.overlay.hover_from(self,docname,objname,subname,boundary_chain)
@@ -182,7 +205,7 @@ class BoundaryPanel:
         self.curves.extend(new_curves);self.edges.extend(new_edges);self.sync();self.refresh()
 
     def addSelection(self,docname,objname,subname,point):
-        if self.finished or not self.chain.isChecked() or docname!=self.doc.Name:return
+        if self.finished or self.calculating or not self.chain.isChecked() or docname!=self.doc.Name:return
         source=self.doc.getObject(objname)
         if not source:return
         obj,sub=subobject_ref(source,subname)
@@ -240,11 +263,13 @@ class BoundaryPanel:
 
     def accept(self):
         if self.finished:return True
+        if self.calculating:return False
         self.refresh()
         if not self.valid:return False
         self.finished=True;self.cleanup();self.doc.commitTransaction();Gui.Control.closeDialog();return True
 
     def reject(self):
+        if self.calculating:return False
         if not self.finished:
             self.finished=True;self.cleanup();self.doc.abortTransaction();self.doc.recompute()
         Gui.Control.closeDialog();return True

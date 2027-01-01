@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.10.1 — Use the original FreeCAD Part Offset and Thickness commands directly in the Edit Surface toolbar. Retains the 0.10.0 surface and continuity improvements.
+Version 0.11.0 — Crossing tangent-connected internal profile chains, single-face guided region filling with an anti-bulge constraint, one-click G0/G1 continuity buttons, and compact numbered boundary lists. Retains native Part Offset and Thickness.
 
 ## Install
 
@@ -269,12 +269,17 @@ Ambiguous interior edges are rejected. The existing boundary solver tolerance
 is 0.0001 mm; native trimmed BRep tolerance can be larger, so a successful
 preview is not a guarantee of machining precision or Thickness.
 
-Selected boundary curves and surface edges are labeled with their actual Edge numbers in the
-3D view while the panel is active. Selecting a table row highlights that edge.
-Labels are transient. If two objects have the same edge number, the object
-label is included in the marker.
+Boundary Curves and Boundary Edges have equal-height lists. Row numbers
+show selection order within each list, with curves numbered first and edges
+continuing from the last curve number. The 3D view displays only the matching
+row numbers, not object names or topology indices. Selecting a row highlights
+its edge. Numbers update when selections change and disappear when the panel
+closes. Selection order is retained when reopening the feature.
 
-Each Boundary Curve has a **G0/G1** dropdown. G1 constrains the face
+Each Boundary Curve and Boundary Edge has a **G0/G1** toggle button.
+Click once to change continuity; Calc... is shown while the solver runs.
+Failed ordinary toggles restore the previous setting and show the error.
+Legacy G2 rows can explicitly change to G0 before editing. G1 on a curve constrains the face
 against a virtual extrusion normal to the curve plane; the support is not a
 document feature. Select G0 to reset.
 The separate **Internal Curves** group has its own Add selection, Remove
@@ -292,8 +297,22 @@ uses NumPy when available and verifies the resulting trimmed face and all
 input curves. It is not a general arbitrary 3D curve-network solver. A separate parametric disk solver
 handles a single diametric B-spline or tangent-connected chain of arcs on a
 circular/elliptic G0 rim, including guides that bend back in their projection.
-Its sampled input deviation is at most 0.0001 mm and the face must pass detailed BOP. Other
-configurations continue through native non-boundary filling; an unsolved
+Its sampled input deviation is at most 0.0001 mm and the face must pass detailed BOP.
+Two tangent-connected diametric profile chains along the circular/elliptic
+rim's perpendicular axes now use a full-vector parametric disk blend,
+including nonmonotone projections and three-arc chains. Their actual
+crossing must agree within 0.0001 mm; mismatched profiles report the gap.
+A separate guided-region solver handles a seven-edge boundary with two
+longitudinal edges, a two-edge end profile and a three-edge opposite
+profile, plus one straight guide connecting the first profile joint to
+the center edge of the second. It fits one regular trimmed B-spline face
+with the input boundaries and guide verified within 0.0001 mm and
+selected G1 supports verified within 0.5 degrees. If the guide defines
+an extreme plane and all boundary points lie on one side, sampled
+upper-plane constraints suppress the unwanted bulge. The independent
+anti-bulge sampling check is 0.001 mm; this is not a relaxed guide or
+boundary tolerance and is not a global curvature bound.
+Other configurations continue through native non-boundary filling; an unsolved
 network is reported, not silently approximated outside tolerance.
 
 A regularized exact-line support ribbon is tried for straight edges on
@@ -509,3 +528,26 @@ opened offscreen with Linux FreeCAD 1.0.0, and accepting Fill offset for
 a plane and Thickness for a box produced valid solids and preserved the
 source objects. 3D rendering and Windows interaction still require
 verification on the installed FreeCAD version.
+
+### 0.11.0 additional validation
+
+Synthetic tests verify two unequal tangent three-arc profiles on an
+ellipse, explicit rejection of inconsistent guide crossings, and the
+seven-edge straight-guide region with G0 and selected G1 edges. GUI smoke
+tests verify the Calc... state, one-click toggling and rollback on failure.
+The previously supplied spoon file has a measured 0.017278 mm crossing
+gap and is correctly rejected rather than modifying the input.
+
+The new privately supplied eye-shaped model with a straight guide was
+reproduced using the actual source edge references. With all seven
+boundary constraints G1, the new standalone face passed detailed BOP
+checking; sampled guide deviation was below 0.00001 mm. The G0 face's
+maximum sampled rise above the centerline plane was below 0.0005 mm.
+With a 0.00005 mm working Stitch tolerance, the full-G1 face and the
+existing surfaces, their mirrored shell, and the final capped solid
+passed detailed BOP. Native inward Thickness 2 mm on that solid and a
+separate -2 mm Fill offset on the open mirrored shell also passed basic
+and detailed BOP checks. The unchanged Stitch default can be sensitive
+to native sewing; use the measured actual BRep tolerance and verify the
+result. Models, private files, and test-produced geometry are not included
+in the repository. Actual Windows FreeCAD 26.3 still needs validation.
