@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
   <name>Campsmith Surface</name>
-  <description>FreeCAD-native sketch, surface loft with mixed spans, 3D blend curves, tapered surface extrusions with start fillet, boundary surfaces with interior curve networks, surface sweeps and revolutions, Patch, Stitch, Mirror, edge Fillet, native Part Offset and Thickness.</description>
-  <version>0.11.0</version>
+  <description>FreeCAD-native sketch, surface loft with mixed spans, 3D blend curves, tapered surface extrusions with start fillet, boundary surfaces with interior curve networks, surface sweeps and revolutions, Patch, Stitch, Trim Surface, directional and normal Projected Curve, Mirror, edge Fillet, native Part Offset and Thickness.</description>
+  <version>0.12.0</version>
   <date>2027-01-01</date>
   <maintainer>CAMPSMITH LAB</maintainer>
   <license file="LICENSE-LGPL-2.1.txt">LGPL-2.1-or-later</license>

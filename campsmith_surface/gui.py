@@ -13,7 +13,9 @@ from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .loft import create_loft, profile_wire, normalize_refs, SurfaceLoft, profile_edge_names
 from .segments import SPAN_MODES
 from .selection_preview import ChainOverlay,flatten_refs
-from .end_conditions import CONDITIONS
+from .end_conditions import CONDITIONS,unit
+from .rail_loft import rail_wire,JOIN_TOL
+import math
 
 
 def chain_preference():
@@ -162,23 +164,25 @@ class ProfileLabels:
             self.root=coin.SoAnnotation();self.graph.addChild(self.root)
         except Exception:self.root=None
 
-    def update(self,refs):
+    def update(self,refs,rails=False):
         if self.root is None:return
         c=self.coin
         try:
             self.root.removeAllChildren()
             pick=c.SoPickStyle();pick.style.setValue(c.SoPickStyle.UNPICKABLE);self.root.addChild(pick)
-            for i,(obj,names) in enumerate(refs,1):
+            for i,ref in enumerate(refs,1):
+                obj,names=(ref,None) if rails else ref
+                if not obj:continue
                 try:
-                    wire=profile_wire(obj,names)
+                    wire=rail_wire(obj) if rails else profile_wire(obj,names)
                     edge=max(wire.Edges,key=lambda e:e.Length)
                     p=edge.valueAt((edge.FirstParameter+edge.LastParameter)/2)
                 except Exception:continue
                 node=c.SoSeparator()
                 trans=c.SoTranslation();trans.translation.setValue(p.x,p.y,p.z)
-                material=c.SoMaterial();material.diffuseColor.setValue(.9,.32,.05)
+                material=c.SoMaterial();material.diffuseColor.setValue(*((.10,.62,.98) if rails else (.9,.32,.05)))
                 font=c.SoFont();font.name.setValue("Arial:Bold");font.size.setValue(22.)
-                label=c.SoText2();label.string.setValue(str(i));label.justification.setValue(c.SoText2.CENTER)
+                label=c.SoText2();label.string.setValue(("R" if rails else "")+str(i));label.justification.setValue(c.SoText2.CENTER)
                 for child in (trans,material,font,label):node.addChild(child)
                 self.root.addChild(node)
         except Exception:pass
@@ -197,10 +201,14 @@ class LoftPanel:
         SurfaceLoft.add_end_properties(obj)
         SurfaceLoft.add_span_properties(obj)
         SurfaceLoft.add_method_property(obj)
+        SurfaceLoft.add_rail_properties(obj)
         self.finished = False
         self.labels=ProfileLabels();self.overlay=ChainOverlay()
+        self.rail_labels=ProfileLabels();self.rail_overlay=ChainOverlay()
         self.observing=False
+        self.preview_selectable=getattr(obj.ViewObject,"Selectable",None) if obj.ViewObject else None
         self.refs = [(source, list(names)) for source, names in obj.Profiles]
+        self.rails=[[(source,list(names)) for source,names in refs] for refs in (obj.Rail1,obj.Rail2)]
         self.form = QtWidgets.QWidget()
         self.form.setWindowTitle("Surface Loft")
         layout = QtWidgets.QVBoxLayout(self.form)
@@ -227,6 +235,36 @@ class LoftPanel:
             button.clicked.connect(action)
             row.addWidget(button)
         layout.addLayout(row)
+        # One explicit selection target avoids routing the same click to
+        # both the profile list and the rail list.
+        rail_group=QtWidgets.QGroupBox("Rail Curves (optional)")
+        rail_layout=QtWidgets.QVBoxLayout(rail_group)
+        self.rail_list=QtWidgets.QListWidget()
+        self.rail_list.setMaximumHeight(85)
+        rail_layout.addWidget(self.rail_list)
+        selector=QtWidgets.QHBoxLayout()
+        selector.addWidget(QtWidgets.QLabel("Selection target"))
+        self.target=QtWidgets.QComboBox()
+        self.target.addItems(["Profiles","Rail 1","Rail 2"])
+        selector.addWidget(self.target)
+        rail_layout.addLayout(selector)
+        self.target.currentIndexChanged.connect(self.target_changed)
+        self.rail_list.itemClicked.connect(lambda *_:self.target.setCurrentIndex(self.rail_list.currentRow()+1))
+        row=QtWidgets.QHBoxLayout()
+        self.add_rail_button=QtWidgets.QPushButton("Use selection")
+        self.add_rail_button.clicked.connect(self.add_rail)
+        row.addWidget(self.add_rail_button)
+        self.clear_rail_button=QtWidgets.QPushButton("Clear rail")
+        self.clear_rail_button.clicked.connect(self.clear_rail)
+        row.addWidget(self.clear_rail_button)
+        self.clear_rails_button=QtWidgets.QPushButton("Clear all")
+        self.clear_rails_button.clicked.connect(self.clear_rails)
+        row.addWidget(self.clear_rails_button)
+        rail_layout.addLayout(row)
+        guide_hint=QtWidgets.QLabel("Two open profiles + two rails. Pick Rail 1 / Rail 2, then click an edge (Chain ON) or select edges and Use selection (Chain OFF). Smooth / Free ends only.")
+        guide_hint.setWordWrap(True)
+        rail_layout.addWidget(guide_hint)
+        layout.addWidget(rail_group)
         self.ruled = QtWidgets.QCheckBox("Ruled surface")
         self.ruled.setChecked(obj.Ruled)
         self.closed = QtWidgets.QCheckBox("Closed loft (last to first)")
@@ -271,13 +309,15 @@ class LoftPanel:
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        hint = QtWidgets.QLabel("Chain ON: click a sketch edge or free surface edge to add its connected profile. Chain OFF: select edges and Add selection.")
+        hint = QtWidgets.QLabel("For Profiles: Chain ON adds a connected profile with one click. Chain OFF: select edges and Add selection. For rails, choose the corresponding rail selection target.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
         for checkbox in (self.ruled, self.closed):
             checkbox.toggled.connect(self.refresh)
         self.degree.valueChanged.connect(self.refresh)
         self.sync_list()
+        self.sync_rails()
+        self.target_changed()
         self.refresh()
         try:
             Gui.Selection.addObserver(self)
@@ -286,15 +326,109 @@ class LoftPanel:
             pass
 
     def cleanup(self):
-        self.labels.close();self.overlay.close()
+        self.labels.close();self.overlay.close();self.rail_labels.close();self.rail_overlay.close()
+        if self.preview_selectable is not None:
+            try:self.obj.ViewObject.Selectable=self.preview_selectable
+            except Exception:pass
         if self.observing:
             try:Gui.Selection.removeObserver(self)
             except Exception:pass
             self.observing=False
 
     def setPreselection(self,docname,objname,subname,*_):
-        self.overlay.hover_from(self,docname,objname,subname,profile_edge_names)
-    def removePreselection(self,*_):self.overlay.hover([])
+        if self.target.currentIndex():
+            self.rail_overlay.hover_from(self,docname,objname,subname,self.rail_edge_names)
+        else:
+            self.overlay.hover_from(self,docname,objname,subname,profile_edge_names)
+    def removePreselection(self,*_):
+        self.overlay.hover([]);self.rail_overlay.hover([])
+
+    def target_changed(self,*_):
+        self.removePreselection()
+        active=self.target.currentIndex()-1
+        self.rail_list.setCurrentRow(active)
+        self.add_rail_button.setEnabled(active>=0)
+        self.clear_rail_button.setEnabled(active>=0)
+        if self.preview_selectable is not None:
+            try:self.obj.ViewObject.Selectable=False if active>=0 else self.preview_selectable
+            except Exception:pass
+
+    def rail_edge_names(self,obj,seed):
+        # Unlike a profile's naked loop, a rail is an open chain. Stop at
+        # both section endpoints; follow only unique tangent continuations.
+        from .loft import _world_shape
+        if not seed.startswith("Edge") or not seed[4:].isdigit():return [seed]
+        points=[]
+        for source,names in self.refs:
+            try:
+                w=profile_wire(source,names)
+                if w.isClosed():continue
+                ends=[p for e in w.Edges for p in (e.valueAt(e.FirstParameter),e.valueAt(e.LastParameter))]
+                points.extend(p for p in ends if sum((p-q).Length<=JOIN_TOL for q in ends)==1)
+            except Exception:pass
+        if len(points)!=4 and obj.Shape.Faces:return [seed]
+        edges=[_world_shape(obj,"Edge"+str(i+1)) for i in range(len(obj.Shape.Edges))]
+        idx=int(seed[4:])-1
+        def endpoint(e,t):
+            try:return e.valueAt(t),unit(e.tangentAt(t))
+            except Exception:return None,None
+        seen={idx};todo=[idx]
+        while todo:
+            i=todo.pop();e=edges[i]
+            for t in (e.FirstParameter,e.LastParameter):
+                p,ta=endpoint(e,t)
+                if p is None:continue
+                if any((p-q).Length<=JOIN_TOL for q in points):continue
+                hits=[]
+                for j,f in enumerate(edges):
+                    if i==j:continue
+                    for v in (f.FirstParameter,f.LastParameter):
+                        q,tb=endpoint(f,v)
+                        if q is not None and (p-q).Length<=JOIN_TOL and abs(ta.dot(tb))>=math.cos(1e-4):
+                            hits.append(j);break
+                if len(hits)==1 and hits[0] not in seen:
+                    seen.add(hits[0]);todo.append(hits[0])
+        return [seed]+["Edge"+str(i+1) for i in sorted(seen) if i!=idx]
+
+    def sync_rails(self):
+        self.rail_list.clear()
+        for i,refs in enumerate(self.rails,1):
+            label="R{} — ".format(i)+("; ".join(o.Label+" / "+", ".join(n for n in names if n) for o,names in refs if o) if refs else "None")
+            self.rail_list.addItem(label)
+        self.rail_list.setCurrentRow(self.target.currentIndex()-1)
+        self.rail_labels.update(self.rails,rails=True)
+        if self.rail_overlay.root is not None:
+            self.rail_overlay.draw(self.rail_overlay.s,flatten_refs(self.rails[0]+self.rails[1]),(.12,.63,.98),3.)
+
+    def set_rail(self,index,refs):
+        try:
+            rail_wire(refs)
+            other=flatten_refs(self.rails[1-index])
+            if any(ref in other for ref in flatten_refs(refs)):
+                raise ValueError("Rail 1 and Rail 2 must be different curves.")
+            if any(ref in flatten_refs(self.refs) for ref in flatten_refs(refs)):
+                raise ValueError("Do not use a section edge as a rail.")
+        except Exception as exc:
+            self.status.setText(str(exc));return
+        self.rails[index]=[(o,list(n)) for o,n in refs]
+        self.sync_rails();self.refresh()
+
+    def add_rail(self):
+        index=self.target.currentIndex()-1
+        if index<0:return
+        refs=selected_profiles(self.doc,self.obj,self.chain.isChecked(),self.rail_edge_names)
+        if not refs:
+            self.status.setText("Select one open rail or its connected edges first.");return
+        self.set_rail(index,refs)
+
+    def clear_rail(self):
+        index=self.target.currentIndex()-1
+        if index>=0:
+            self.rails[index]=[];self.sync_rails();self.refresh()
+
+    def clear_rails(self):
+        self.rails=[[],[]];self.sync_rails();self.refresh()
+
 
     def addSelection(self,docname,objname,subname,point):
         if self.finished or not self.chain.isChecked() or docname!=self.doc.Name:
@@ -303,6 +437,13 @@ class LoftPanel:
         if not source:return
         obj,sub=subobject_ref(source,subname)
         if obj==self.obj or not hasattr(obj,"Shape") or not sub.startswith("Edge"):
+            return
+        if self.target.currentIndex():
+            index=self.target.currentIndex()-1
+            try:names=self.rail_edge_names(obj,sub)
+            except Exception as exc:self.status.setText(str(exc));return
+            if (obj,sub) in flatten_refs(self.rails[index]):return
+            self.set_rail(index,[(obj,names)])
             return
         if any(ref[0]==obj for ref in self.refs):return
         try:
@@ -391,6 +532,7 @@ class LoftPanel:
         # Properties and the preview are the actual feature, inside one undo
         # transaction; Cancel restores the prior feature or removes a new one.
         self.obj.Profiles = normalize_refs(self.refs)
+        self.obj.Rail1=normalize_refs(self.rails[0]);self.obj.Rail2=normalize_refs(self.rails[1])
         self.obj.Ruled = self.ruled.isChecked()
         self.obj.ClosedLoft = self.closed.isChecked()
         self.obj.MaxDegree = self.degree.value()
@@ -411,7 +553,7 @@ class LoftPanel:
         self.valid = (self.obj.StatusMessage == "OK" and
                       not self.obj.Shape.isNull())
         self.degree.setEnabled(not self.ruled.isChecked())
-        self.thickness_button.setEnabled(self.valid and not self.closed.isChecked())
+        self.thickness_button.setEnabled(self.valid and not self.closed.isChecked() and not any(self.rails))
         if self.valid:
             self.status.setText("Preview ready — {} face(s).\n{}".format(len(self.obj.Shape.Faces),self.obj.GeometryMethod))
         else:
@@ -485,7 +627,7 @@ class LoftViewProvider:
 class LoftCommand:
     def GetResources(self):
         return {"Pixmap": icon_path("loft.svg"), "MenuText": "Loft",
-                "ToolTip": "Create a parametric surface through ordered profiles"}
+                "ToolTip": "Create a parametric surface through ordered profiles, optionally with two guide rails"}
 
     def IsActive(self):
         return App.ActiveDocument is not None and not Gui.Control.activeDialog()
@@ -546,3 +688,7 @@ def register_commands():
 
     # Offset and Thickness are the native Part commands, registered by PartGui.
     # Keep the legacy FeaturePython modules for reading existing v0.10.0 files.
+
+    from .trim_project_gui import TrimProjectCommand
+    Gui.addCommand("CampsmithSurface_Trim", TrimProjectCommand("Trim Surface"))
+    Gui.addCommand("CampsmithSurface_ProjectedCurve", TrimProjectCommand("Projected Curve"))

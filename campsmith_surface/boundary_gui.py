@@ -36,6 +36,27 @@ def _split(refs):
     return ([r for r in refs if not r[0].Shape.Faces],[r for r in refs if r[0].Shape.Faces])
 
 
+def internal_chain(obj,seed,tol=1e-6):
+    """Follow an endpoint-connected guide within its own curve object.
+
+    Stop at branches rather than accidentally collecting another guide.
+    A crossing in edge interiors is not a connection for chain picking.
+    """
+    if obj.Shape.Faces:raise ValueError("Select sketches or standalone internal curves.")
+    if not seed.startswith("Edge") or not seed[4:].isdigit():return []
+    edges=obj.Shape.Edges;i=int(seed[4:])-1
+    if i not in range(len(edges)):raise ValueError("Missing internal curve edge.")
+    points=[[v.Point for v in e.Vertexes] for e in edges]
+    seen={i};todo=[i]
+    while todo:
+        j=todo.pop()
+        for p in points[j]:
+            nearby=[k for k,vs in enumerate(points) if k!=j and any((p-q).Length<=tol for q in vs)]
+            if len(nearby)==1 and nearby[0] not in seen:
+                seen.add(nearby[0]);todo.append(nearby[0])
+    return ["Edge"+str(j+1) for j in sorted(seen)]
+
+
 class EdgeLabels(ProfileLabels):
     def update_edges(self,refs,selected):
         if self.root is None:return
@@ -83,7 +104,7 @@ class BoundaryPanel:
         self.edge_table=self.table("Edge");outer.addWidget(self.edge_table)
         self.curve_table.itemSelectionChanged.connect(self.update_labels);self.edge_table.itemSelectionChanged.connect(self.update_labels)
         self.chain=QtWidgets.QCheckBox("Chain Selection");self.chain.setChecked(False);outer.addWidget(self.chain)
-        self.chain.toggled.connect(self.removePreselection)
+        self.chain.toggled.connect(lambda on:self.chain_mode_changed(self.chain,on))
         row=QtWidgets.QHBoxLayout()
         for title,fn in (("Add selection",self.add_selection),("Remove",self.remove),("Clear",self.clear)):
             button=QtWidgets.QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
@@ -92,6 +113,10 @@ class BoundaryPanel:
         self.internal_list=QtWidgets.QListWidget();self.internal_list.setMaximumHeight(88)
         self.internal_list.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         inner_layout.addWidget(self.internal_list)
+        self.internal_chain=QtWidgets.QCheckBox("Chain Selection");self.internal_chain.setChecked(False)
+        self.internal_chain.setToolTip("Click a guide edge to add its connected internal chain. Stops at branches.")
+        self.internal_chain.toggled.connect(lambda on:self.chain_mode_changed(self.internal_chain,on))
+        inner_layout.addWidget(self.internal_chain)
         row=QtWidgets.QHBoxLayout()
         for title,fn in (("Add selection",self.add_internal),("Remove",self.remove_internal),("Clear",self.clear_internal)):
             button=QtWidgets.QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
@@ -182,19 +207,58 @@ class BoundaryPanel:
             selected.extend(refs[i] for i in {idx.row() for idx in table.selectedIndexes()} if i<len(refs))
         self.labels.update_edges(self.curves+self.edges,selected)
 
+    def chain_mode_changed(self,control,on):
+        # There is only one active destination for automatic viewport picks.
+        # Keep the two controls separate but prevent ambiguous simultaneous modes.
+        if on:
+            other=self.internal_chain if control is self.chain else self.chain
+            if other.isChecked():other.setChecked(False)
+        self.removePreselection()
+
+    def _pick_ref(self,docname,objname,subname):
+        if self.finished or self.calculating or docname!=self.doc.Name:return None
+        source=self.doc.getObject(objname)
+        if not source:return None
+        obj,sub=subobject_ref(source,subname)
+        if obj==self.obj or not hasattr(obj,"Shape") or not sub.startswith("Edge"):return None
+        return obj,sub
+
     def setPreselection(self,docname,objname,subname,*_):
-        self.overlay.hover_from(self,docname,objname,subname,boundary_chain)
+        if self.internal_chain.isChecked():
+            try:
+                picked=self._pick_ref(docname,objname,subname)
+                if not picked:self.overlay.hover([]);return
+                obj,sub=picked
+                refs=[(obj,n) for n in internal_chain(obj,sub)]
+                # Do not preview an automatic pick which would remove a boundary.
+                self.overlay.hover([] if any(r in self.curves for r in refs) else refs)
+            except Exception:self.overlay.hover([])
+        else:self.overlay.hover_from(self,docname,objname,subname,boundary_chain)
     def removePreselection(self,*_):self.overlay.hover([])
+
+    def add_internal_refs(self,refs,move_boundary=False):
+        if any(obj.Shape.Faces for obj,_ in refs):raise ValueError("Select sketches or standalone internal curves.")
+        if not move_boundary and any(r in self.curves for r in refs):
+            # A click on the existing rim must not remove it from Boundary Curves.
+            return
+        changed=False
+        for ref in refs:
+            if ref not in self.internal:self.internal.append(ref);changed=True
+            if ref in self.curves:self.curves.remove(ref);changed=True
+            if ref in self.curve_tangents:self.curve_tangents.remove(ref);changed=True
+        if changed:self.sync();self.refresh()
 
     def add_internal(self):
         try:
             refs=selected_boundary(self.doc,self.obj,False)
             if any(obj.Shape.Faces for obj,_ in refs):raise ValueError("Select sketches or standalone internal curves.")
-            for ref in refs:
-                if ref not in self.internal:self.internal.append(ref)
-                if ref in self.curves:self.curves.remove(ref)
-                if ref in self.curve_tangents:self.curve_tangents.remove(ref)
-            self.sync();self.refresh()
+            if self.internal_chain.isChecked():
+                expanded=[]
+                for obj,seed in refs:
+                    for name in internal_chain(obj,seed):
+                        if (obj,name) not in expanded:expanded.append((obj,name))
+                refs=expanded
+            self.add_internal_refs(refs,move_boundary=True)
         except Exception as exc:self.status.setText(str(exc))
 
     def add_refs(self,refs):
@@ -205,12 +269,16 @@ class BoundaryPanel:
         self.curves.extend(new_curves);self.edges.extend(new_edges);self.sync();self.refresh()
 
     def addSelection(self,docname,objname,subname,point):
-        if self.finished or self.calculating or not self.chain.isChecked() or docname!=self.doc.Name:return
-        source=self.doc.getObject(objname)
-        if not source:return
-        obj,sub=subobject_ref(source,subname)
-        if obj==self.obj or not hasattr(obj,"Shape") or not sub.startswith("Edge"):return
-        try:self.add_refs([(obj,n) for n in boundary_chain(obj,sub)])
+        if not (self.chain.isChecked() or self.internal_chain.isChecked()):return
+        try:
+            picked=self._pick_ref(docname,objname,subname)
+            if not picked:return
+            obj,sub=picked
+            if self.internal_chain.isChecked():
+                if obj.Shape.Faces:return
+                self.add_internal_refs([(obj,n) for n in internal_chain(obj,sub)])
+            else:self.add_refs([(obj,n) for n in boundary_chain(obj,sub)])
+            self.removePreselection()
         except Exception as exc:self.status.setText(str(exc))
 
     def add_selection(self):
@@ -240,13 +308,13 @@ class BoundaryPanel:
     def refresh(self,*_):
         if self.curvatures:
             self.valid=False
-            self.update_labels();self.overlay.selected(self.curves+self.edges)
+            self.update_labels();self.overlay.selected(self.curves+self.edges+self.internal)
             self.status.setText("Legacy G2 is temporarily disabled. Choose G0/G1 on every legacy edge to edit, or Cancel to preserve the saved settings.")
             return
         self.obj.BoundaryCurves=_group(self.curves);self.obj.BoundaryEdges=_group(self.edges)
         self.obj.TangentEdges=_group(self.tangents);self.obj.CurvatureEdges=_group(self.curvatures)
         self.obj.InternalCurves=_group(self.internal);self.obj.TangentCurves=_group(self.curve_tangents)
-        self.update_labels();self.overlay.selected(self.curves+self.edges)
+        self.update_labels();self.overlay.selected(self.curves+self.edges+self.internal)
         self.doc.recompute()
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         self.status.setText(("Boundary surface ready — "+str(len(self.tangents)+len(self.curve_tangents))+" G1, "+str(len(self.internal))+" internal curve(s) verified.")

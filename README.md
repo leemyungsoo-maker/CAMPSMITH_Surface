@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.11.0 — Crossing tangent-connected internal profile chains, single-face guided region filling with an anti-bulge constraint, one-click G0/G1 continuity buttons, and compact numbered boundary lists. Retains native Part Offset and Thickness.
+Version 0.12.0 — Internal Curves chain picking with live preview, multiple crossing tangent-connected full-chord profiles on circular or elliptic G0 rims, four-sided guided patches, Two-Rail Loft, Trim Surface and 3D Projected Curve. Retains the previous guided region solver, one-click G0/G1 controls, numbered boundaries and native Part Offset and Thickness.
 
 ## Install
 
@@ -47,6 +47,39 @@ The preference applies to new picks; existing profiles are not retroactively
 changed. Clicking a naked edge of an existing surface selects only its
 connected free-boundary loop, just as in Patch. Internal edges are not expanded
 into branched networks; select such edges manually.
+
+### Two-rail guided Loft
+
+Use this for a groove or transition whose two end sections and both side
+curves must be followed. Rail curves are optional; with both rails empty,
+the existing Loft and its Start/End conditions work unchanged.
+
+1. Add exactly **two open profiles** in the usual Profiles list.
+2. In **Rail Curves**, choose **Rail 1** as the selection target. Click an
+   edge with Chain Selection enabled, or turn Chain Selection off, select
+   one or more connected edges, then click **Use selection**.
+3. Repeat with **Rail 2**. Rails can be sketch curves, independent curves
+   or actual surface edges. Two different edges of the same surface object
+   are supported. Each rail begins at a different endpoint of the first
+   profile and ends at the corresponding endpoint of the second.
+4. Profile labels are 1/2, rail labels are R1/R2. Both rails are blue in the
+   view. The orientation and order of the rails are resolved automatically.
+   Curve-chain selection stops at the profile endpoints or an ambiguous
+   tangent branch. Clear both rails to return to ordinary Loft.
+
+The first rail-loft implementation uses one smooth tensor-product Coons
+surface, constrained by both sections and both rails. It verifies the four
+source curves at sampled positions within **0.00001 mm** and runs a detailed
+geometry check. Adjacent input endpoints must coincide within 0.000001 mm.
+Multiple tangent-connected edges per rail (even across different sources
+when manually selected) are supported; sharp-corner chains, closed profiles,
+more than two sections, Ruled / Closed Loft, and non-Free end conditions are
+not supported in this mode. Rail matching is positional (G0), not a
+tangency constraint on the adjacent support faces. The original end
+conditions are not silently ignored: change them to Free when using rails.
+Rail curves are parametric LinkSubList references, stored separately in the
+Loft Rails property group. Curves are fitted, not copied as exact analytic
+edges; use Stitch's normal sewing tolerance for adjacent surfaces.
 
 ### Mixed ruled/smooth spans
 
@@ -135,6 +168,72 @@ NumPy module included with normal FreeCAD distributions for varying
 derivative fields. Smooth (G2) loft-to-face constraints, point
 profiles and explicit seam/matching controls are not implemented yet.
 Ruled/closed lofts require Free ends.
+
+## Trim Surface
+
+A dedicated parametric trim command in **Campsmith Edit Surface**. It splits
+the source faces with OCCT general fuse, uses the split history to keep only
+source-face fragments, and groups them across shared edges away from the
+cutting tool. It does not invoke the stock FreeCAD trim command.
+
+1. Select a surface or shell (not a solid) and run **Trim Surface**.
+2. Choose the trimming tool:
+   - **Surface / Datum**: pick another surface, face, solid's faces or a
+     Datum Plane (including a Body's origin planes), then Use selection.
+   - **XY / XZ / YZ**: built-in world-coordinate planes. Plane offset moves
+     the cutting plane in its normal direction (mm).
+   - **Sketch curves**: sweep an open or closed curve chain both ways along
+     the sketch normal or a selected direction.
+   - **Curves on surface**: cut directly with a curve that lies on the
+     source, including the output of Projected Curve.
+3. Enable **Extend trimming tool** (default) to extend planar and supported
+   analytic cylindrical/conical/spherical cutting faces, or lengthen open
+   curves toward the source boundaries.
+4. Click the desired regions on the preview or tick them in the region
+   list (blue = retained, grey = removed). More than one region can be
+   kept. Click again to toggle. OK creates only the kept surface regions;
+   the source geometry remains parametric and is hidden by default.
+
+The cutter is not included in the result. Region selection is saved as
+points in the source's local coordinates. A tool that does not separate
+the source is rejected. General freeform NURBS cutter faces are used at
+their existing extent; seam-relocation retries are not implemented.
+On-surface trimming requires the selected curve to lie on the source
+within 0.00001 mm; open curves may be extended tangentially in a face's
+parameter domain, but complex extensions can still fail.
+
+## Projected Curve
+
+A standalone, editable 3D curve feature in **Campsmith Create Curve**,
+not a projection into an existing sketch.
+
+- **Curves**: select a connected sketch chain or standalone curve feature
+  (including Blend Curve). Chain Selection is enabled by default and
+  previews the entire connected chain.
+- **Faces / bodies**: select one or more actual target faces or objects.
+- **Along Direction** (default): sweeps the source curve into a sheet and
+  sections it against the bounded target faces. If OCCT section edges miss
+  the tolerance, a kernel parallel-projection retry is checked against both
+  the original swept sheet and target faces. Automatic uses the sketch
+  normal; standalone curve features need a direction. Choose X/Y/Z or
+  select a straight edge, origin/Datum axis, planar face or Datum plane.
+- **Both Sides** (default off): project in both directions. **Flip**
+  reverses the one-sided direction. Multiple separate runs are retained
+  unless a run is clicked as a Keep Point.
+- **Normal to Faces**: uses nearest points of the bounded faces rather
+  than a parallel projection direction. Planar polygon/straight-line
+  cases use exact piecewise-linear nearest-point regions, including
+  convex shared edges; other cases use adaptively fitted splines checked
+  against new nearest-point samples within 0.000001 mm. Ambiguous,
+  discontinuous, folded or off-boundary projections are rejected.
+  Direction, Both Sides, Flip and Keep Point are hidden in this mode.
+
+The output can be selected for Loft, Boundary Surface, Sweep, or Trim
+Surface. The input references are editable and saved in FCStd. The
+algorithms are adapted to FreeCAD's Python OCCT API after reviewing
+MitCad's open-source implementation; they are not a binary port or a
+guarantee of identical results for every geometry. See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Blend Curve
 
@@ -282,9 +381,16 @@ Failed ordinary toggles restore the previous setting and show the error.
 Legacy G2 rows can explicitly change to G0 before editing. G1 on a curve constrains the face
 against a virtual extrusion normal to the curve plane; the support is not a
 document feature. Select G0 to reset.
-The separate **Internal Curves** group has its own Add selection, Remove
-and Clear controls to manage independent shape
-constraints without adding them to the closed boundary. The common spoon
+The separate **Internal Curves** group has its own Add selection, Remove,
+Clear and Chain Selection controls. With its Chain Selection on, hovering
+over a guide previews its endpoint-connected chain, and clicking adds that
+chain to Internal Curves. Chains stay in the selected source object and
+stop at branches; crossing guides are selected separately. Only one
+automatic pick destination (Boundary or Internal Curves) can be active.
+Both modes start off; automatic internal picks never remove existing
+boundary curves. Selected internal edges remain highlighted until the
+panel closes. These are independent shape constraints, not part of the
+closed boundary. The common spoon
 case (a circular/elliptic rim and symmetric diametric circular arc) uses an
 exact surface of revolution or its affine transform. Compatible full-chord
 networks aligned with the axes of a circular or elliptic rim, with G0 outer
@@ -312,6 +418,20 @@ an extreme plane and all boundary points lie on one side, sampled
 upper-plane constraints suppress the unwanted bulge. The independent
 anti-bulge sampling check is 0.001 mm; this is not a relaxed guide or
 boundary tolerance and is not a global curvature bound.
+For three or more full-chord profiles in the two orthogonal families of a circular
+or elliptic rim, a vector Gordon interpolation also supports tangent-connected
+arc or spline chains and offset sections, including sections with nonmonotone
+planar projections. The actual intersections must agree within 0.0001 mm.
+The solver requires G0 at the rim and verifies the trimmed face, its boundary,
+and the guide curves; arbitrary branched or nonorthogonal networks are not supported
+by this path.
+A separate four-sided G0 patch solver interpolates one internal guide
+between opposite boundary edges (for example, a straight crown between
+two semicircular end sections and two curved sides). A corrected Coons
+patch matches all five curves with one regular B-spline face. If the
+straight guide lies on an extreme plane and the boundary stays on one
+side, the fitted face is also sampled to reject overshoot above the plane.
+These checks retain the original 0.0001 mm geometric tolerance.
 Other configurations continue through native non-boundary filling; an unsolved
 network is reported, not silently approximated outside tolerance.
 

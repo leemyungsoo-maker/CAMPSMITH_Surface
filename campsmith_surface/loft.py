@@ -86,8 +86,20 @@ def profile_edge_names(obj,seed):
 
 def build_surface(profiles, ruled=False, closed=False, max_degree=5,
                   start_spec=("Free",1.0,0.0,None), end_spec=("Free",1.0,0.0,None),
-                  span_modes=(),g1_transitions=True,method_report=None):
+                  span_modes=(),g1_transitions=True,method_report=None,rails=()):
     """Return a non-solid loft in the order of the provided references."""
+    if rails and any(rails):
+        from .rail_loft import guided_loft,rail_wire
+        if len(rails)!=2 or not all(rails) or len(profiles)!=2:
+            raise ValueError("Rail loft needs exactly two profiles and two rails.")
+        if ruled or closed or "Ruled" in span_modes or start_spec[0]!="Free" or end_spec[0]!="Free":
+            raise ValueError("Rail loft requires Smooth, open loft and Free start/end conditions.")
+        if not 2<=int(max_degree)<=14:
+            raise ValueError("Maximum degree must be between 2 and 14.")
+        result=guided_loft([profile_wire(o,n) for o,n in profiles],
+                           [rail_wire(r) for r in rails],max_degree)
+        if method_report is not None:method_report.append("Two-rail guided loft (sampled boundary fit ≤ 0.00001 mm)")
+        return result
     if len(profiles) < 2:
         raise ValueError("Select at least two profiles.")
     if closed and len(profiles) < 3:
@@ -162,6 +174,7 @@ class SurfaceLoft:
         self.add_end_properties(obj)
         self.add_span_properties(obj)
         self.add_method_property(obj)
+        self.add_rail_properties(obj)
         obj.Proxy = self
 
     @staticmethod
@@ -198,10 +211,19 @@ class SurfaceLoft:
             obj.addProperty("App::PropertyString","GeometryMethod","Loft","Geometry algorithm and nominal section fit tolerance.")
             obj.setEditorMode("GeometryMethod",1)
 
+    @staticmethod
+    def add_rail_properties(obj):
+        for name in ("Rail1","Rail2"):
+            if name not in obj.PropertiesList:
+                obj.addProperty("App::PropertyLinkSubList",name,"Loft Rails",
+                                "Open rail chain linking corresponding section endpoints.")
+                setattr(obj,name,[])
+
     def onDocumentRestored(self, obj):
         self.add_end_properties(obj)
         self.add_span_properties(obj)
         self.add_method_property(obj)
+        self.add_rail_properties(obj)
 
     def execute(self, obj):
         try:
@@ -210,7 +232,7 @@ class SurfaceLoft:
                                    obj.MaxDegree,
                                    (str(obj.StartCondition),obj.StartMagnitude,obj.StartAngle,obj.StartFace),
                                    (str(obj.EndCondition),obj.EndMagnitude,obj.EndAngle,obj.EndFace),
-                                   obj.SpanModes,obj.G1Transitions,method)
+                                   obj.SpanModes,obj.G1Transitions,method,(obj.Rail1,obj.Rail2))
             obj.GeometryMethod=method[0]
             obj.Shape = result
             obj.StatusMessage = "OK"
@@ -233,9 +255,11 @@ def normalize_refs(profiles):
     return [(obj, list(names) or [""]) for obj, names in profiles]
 
 
-def create_loft(doc, profiles=()):
+def create_loft(doc, profiles=(), rails=()):
     obj = doc.addObject("Part::FeaturePython", "CampsmithLoft")
     obj.Label = "Surface Loft"
     SurfaceLoft(obj)
     obj.Profiles = normalize_refs(profiles)
+    if rails:
+        obj.Rail1=normalize_refs(rails[0]);obj.Rail2=normalize_refs(rails[1])
     return obj

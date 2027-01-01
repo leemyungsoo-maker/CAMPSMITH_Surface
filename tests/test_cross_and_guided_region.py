@@ -3,6 +3,7 @@
 import unittest,math
 import FreeCAD as A,Part
 from campsmith_surface.cross_profile import crossing_profile_filling
+from campsmith_surface.multi_profile import multi_profile_filling
 from campsmith_surface.guided_region import guided_region_filling
 from campsmith_surface.patch import constrained_filling,_check_tangent
 from campsmith_surface.end_conditions import distance
@@ -43,6 +44,29 @@ class CrossAndGuidedTests(unittest.TestCase):
         a=three_arc_chain(18,10,V(1,0,0));b=three_arc_chain(13,10.02,V(0,1,0))
         with self.assertRaisesRegex(ValueError,"gap 0.02"):
             crossing_profile_filling([rim],a+b)
+    def test_three_composite_chords_with_offset_section(self):
+        # Synthetic ellipse and three crossing, tangent-connected profiles.
+        # The offset profile is independently shaped, not a copy of user data.
+        rim=Part.Ellipse(V(),18,13).toShape()
+        a=three_arc_chain(18,10,V(1,0,0));b=three_arc_chain(13,10,V(0,1,0))
+        offset=8.
+        e=next(e for e in a if e.valueAt(e.FirstParameter).x<offset<e.valueAt(e.LastParameter).x)
+        lo,hi=e.FirstParameter,e.LastParameter
+        for _ in range(54):
+            mid=(lo+hi)/2
+            if e.valueAt(mid).x<offset:lo=mid
+            else:hi=mid
+        depth=-e.valueAt((lo+hi)/2).z
+        width=13*math.sqrt(1-(offset/18)**2)
+        def transverse(depth):
+            result=three_arc_chain(width,depth,V(0,1,0))
+            for edge in result:edge.translate(V(offset,0,0))
+            return result
+        c=transverse(depth)
+        face=constrained_filling(Part.Wire([rim]),[rim],[None],[0],a+b+c)
+        self.verify(face,[rim]+a+b+c)
+        with self.assertRaisesRegex(ValueError,"Internal curve chains do not meet at their crossing"):
+            multi_profile_filling([rim],a+b+transverse(depth+.02))
     def test_straight_guide_seven_edge_region(self):
         r,R,y=6.,18.,-48.;c=math.sqrt(.5)
         startL=V(-r,y,0);startR=V(r,y,0);startC=V(0,y,r)

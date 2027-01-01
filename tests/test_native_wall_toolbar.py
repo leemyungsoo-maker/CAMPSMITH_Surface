@@ -23,6 +23,8 @@ class NativeWallToolbar(unittest.TestCase):
             workbenches[0].Initialize()
         self.assertEqual(events,["registered"])
         edit=toolbars["Campsmith Edit Surface"]
+        self.assertIn("CampsmithSurface_Trim",edit)
+        self.assertIn("CampsmithSurface_ProjectedCurve",toolbars["Campsmith Create Curve"])
         self.assertIn("Part_Offset",edit)
         self.assertIn("Part_Thickness",edit)
         self.assertIn("Part_Offset",menus["Campsmith Surface"])

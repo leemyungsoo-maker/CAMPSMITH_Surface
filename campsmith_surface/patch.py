@@ -294,6 +294,12 @@ def constrained_filling(wire,edges,supports,orders,internal=()):
         from .curve_network import elliptic_network
         network=elliptic_network(edges,internal)
         if network is not None:return network
+        from .multi_profile import multi_profile_filling
+        multiple=multi_profile_filling(edges,internal)
+        if multiple is not None:return multiple
+        from .quadrilateral_guide import quadrilateral_guide_filling
+        quadrilateral=quadrilateral_guide_filling(edges,internal)
+        if quadrilateral is not None:return quadrilateral
     if internal and not any(o>1 for o in orders):
         from .guided_region import guided_region_filling
         region=guided_region_filling(edges,internal,supports,orders)

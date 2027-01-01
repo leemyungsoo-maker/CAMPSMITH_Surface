@@ -15,7 +15,7 @@ sys.modules["FreeCADGui"]=gui
 from campsmith_surface.gui import QtWidgets
 app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 from campsmith_surface.boundary import create_boundary
-from campsmith_surface.boundary_gui import BoundaryPanel,_group,_flat
+from campsmith_surface.boundary_gui import BoundaryPanel,_group,_flat,internal_chain
 from campsmith_surface.patch import create_patch
 from campsmith_surface.patch_gui import PatchPanel
 from campsmith_surface.sweep_revolve import create_sweep,create_revolve
@@ -92,6 +92,41 @@ with tempfile.TemporaryDirectory() as tmp:
  assert p.valid and markers(p)==["1","2","3","4"]
  p.cleanup();A.closeDocument(mixed_doc.Name)
 assert root.getNumChildren()==0
+# Internal chain picking is independent of boundary chain picking. A
+# single click adds three tangent-connected arcs and excludes a disconnected
+# edge of the same source. Crossings between different guides are not chains.
+from test_cross_and_guided_region import three_arc_chain
+rim=feat("SpoonRim",Part.Ellipse(V(),18,13).toShape())
+guide=feat("SpoonGuide",Part.Compound(three_arc_chain(18,10,V(1,0,0))+[Part.makeLine(V(50,0,0),V(51,0,0))]))
+other=feat("CrossGuide",Part.Compound(three_arc_chain(13,10,V(0,1,0))))
+branched=feat("Branch",Part.Compound([Part.makeLine(V(0,0,0),V(1,0,0)),Part.makeLine(V(1,0,0),V(2,0,0)),Part.makeLine(V(1,0,0),V(1,1,0))]))
+assert internal_chain(branched,"Edge1")==["Edge1"]
+spoon=create_boundary(doc,[(rim,["Edge1"])],[]);doc.recompute()
+p=BoundaryPanel(spoon);assert p.valid
+assert not p.chain.isChecked() and not p.internal_chain.isChecked()
+p.chain.setChecked(True);p.internal_chain.setChecked(True)
+assert p.internal_chain.isChecked() and not p.chain.isChecked()
+p.setPreselection(doc.Name,guide.Name,"Edge2")
+assert p.overlay.h.getNumChildren()==3
+p.addSelection(doc.Name,guide.Name,"Edge2",V())
+assert p.internal==[(guide,"Edge1"),(guide,"Edge2"),(guide,"Edge3")]
+assert p.internal_list.count()==3 and p.overlay.s.getNumChildren()==4
+p.addSelection(doc.Name,guide.Name,"Edge1",V());assert len(p.internal)==3
+p.setPreselection(doc.Name,rim.Name,"Edge1");assert p.overlay.h.getNumChildren()==0
+p.addSelection(doc.Name,rim.Name,"Edge1",V());assert p.curves==[(rim,"Edge1")]
+p.addSelection(doc.Name,other.Name,"Edge2",V())
+assert len(p.internal)==6 and p.valid,p.status.text()
+assert p.overlay.s.getNumChildren()==7
+p.chain.setChecked(True);assert not p.internal_chain.isChecked()
+p.chain.setChecked(False);p.clear_internal()
+assert not p.internal and p.overlay.s.getNumChildren()==1
+# Manual Add selection remains single-edge when its chain is off.
+gui.Selection.getSelectionEx=lambda:[types.SimpleNamespace(Object=guide,SubElementNames=["Edge2"])]
+p.add_internal();assert p.internal==[(guide,"Edge2")]
+p.clear_internal();p.internal_chain.setChecked(True)
+p.add_internal();assert p.internal==[(guide,"Edge1"),(guide,"Edge2"),(guide,"Edge3")]
+gui.Selection.getSelectionEx=lambda:[]
+p.cleanup();assert root.getNumChildren()==0
 params=A.ParamGet("User parameter:BaseApp/Preferences/Mod/CampsmithSurface")
 original=params.GetBool("ChainSelection",True)
 try:
@@ -118,3 +153,72 @@ o=create_wall(doc,"Offset",(plate,["Face1"]))
 p=WallPanel(o,"Offset");p.refresh();assert p.valid,p.status.text()
 p.reverse.setChecked(True);p.refresh();assert p.valid and abs(o.Shape.BoundBox.ZMin+1)<1e-6,(p.status.text(),o.Reversed,o.Distance.Value,o.Shape.BoundBox)
 print("Thickness and Offset Surface task panel smoke passed")
+# Rail selection targets are independent of the section list. Rail 1 and 2
+# may refer to different edges of a single source object.
+from campsmith_surface.loft import create_loft
+from campsmith_surface.gui import LoftPanel
+from test_rail_loft import groove_curves
+p0,p1,r0,r1=groove_curves()
+p0=feat("GuideSectionA",p0);p1=feat("GuideSectionB",p1)
+rail_source=feat("BothRailEdges",Part.Compound([r0,r1]))
+l=create_loft(doc,[(p0,["Edge1"]),(p1,["Edge1"])])
+p=LoftPanel(l)
+assert p.valid,p.status.text()
+p.chain.setChecked(True)
+p.target.setCurrentIndex(1)
+p.setPreselection(doc.Name,rail_source.Name,"Edge1")
+assert p.rail_overlay.h.getNumChildren()==1
+p.addSelection(doc.Name,rail_source.Name,"Edge1",V())
+assert p.rails[0]==[(rail_source,["Edge1"])] and not p.valid
+assert len(p.refs)==2
+p.target.setCurrentIndex(2)
+p.addSelection(doc.Name,rail_source.Name,"Edge2",V())
+assert p.valid,p.status.text()
+assert p.rail_overlay.s.getNumChildren()==2
+assert p.rail_labels.root.getNumChildren()==3
+assert markers(types.SimpleNamespace(labels=p.rail_labels))==["R1","R2"]
+p.start_controls.condition.setCurrentText("Direction")
+assert not p.valid
+p.start_controls.condition.setCurrentText("Free")
+assert p.valid
+p.clear_rails()
+assert p.valid and p.rail_overlay.s.getNumChildren()==0
+p.chain.setChecked(False)
+gui.Selection.getSelectionEx=lambda:[types.SimpleNamespace(Object=rail_source,SubElementNames=["Edge2"])]
+p.add_rail()
+assert p.rails[1]==[(rail_source,["Edge2"])]
+p.target.setCurrentIndex(1)
+gui.Selection.getSelectionEx=lambda:[types.SimpleNamespace(Object=rail_source,SubElementNames=["Edge1"])]
+p.add_rail()
+assert p.valid,p.status.text()
+gui.Selection.getSelectionEx=lambda:[]
+p.cleanup()
+assert root.getNumChildren()==0,root.getNumChildren()
+print("Two-rail Loft UI smoke passed")
+# Trim chooses regions, rather than accepting an arbitrary boolean side.
+from campsmith_surface.trim_project import create_trim,create_projection
+from campsmith_surface.trim_project_gui import TrimPanel,ProjectionPanel
+tf=feat("TrimPlate",Part.makePlane(10,10))
+tr=create_trim(doc,tf);tr.ToolType="YZ";tr.Offset=4
+p=TrimPanel(tr)
+assert len(p.parts)==2 and not p.valid,p.status.text()
+p.pick_region_point(V(1,5,0));assert p.valid and len(tr.KeepPoints)==1
+p.pick_region_point(V(9,5,0));assert len(tr.KeepPoints)==2
+p.pick_region_point(V(1,5,0));assert len(tr.KeepPoints)==1
+p.clear_keep();assert not p.valid
+from campsmith_surface.gui import QtCore
+p.region_list.item(0).setCheckState(QtCore.Qt.Checked)
+assert p.valid,p.status.text()
+tr.touch();doc.recompute();assert tr.StatusMessage=="OK",tr.StatusMessage
+p.cleanup();assert root.getNumChildren()==0
+f=feat("ProjectionCylinder",Part.makeCylinder(5,20).Faces[0])
+c=feat("ProjectionLine",Part.makeLine(V(0,-3,5),V(0,3,15)))
+pr=create_projection(doc,[(c,[])],[(f,[])]);pr.Direction="X"
+p=ProjectionPanel(pr);assert p.valid,p.status.text()
+p.both.setChecked(True);assert p.valid and len(pr.Shape.Wires)==2
+p.addSelection(doc.Name,pr.Name,"Edge1",V(-5,0,10));assert p.valid and len(pr.Shape.Wires)==1
+p.clear_keep();assert len(pr.Shape.Wires)==2
+p.setPreselection(doc.Name,c.Name,"Edge1")
+assert p.overlay.h.getNumChildren()==1
+p.cleanup();assert root.getNumChildren()==0
+print("Trim Surface and Projected Curve UI smoke passed")
