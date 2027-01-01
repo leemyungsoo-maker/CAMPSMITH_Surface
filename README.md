@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.6.0 — Surface-boundary Chain Selection, multi-face tangency, sketch-plane conditions and matched Loft extensions.
+Version 0.7.0 — Surface Extrude with taper/start fillet and Boundary Surface with per-edge G1.
 
 ## Install
 
@@ -207,9 +207,70 @@ This does not add objects or alter the loft. A failure or detailed BOP error
 is reported, not silently treated as a pass. It requires exactly two closed
 end loops and is manually triggered to avoid expensive tests on every edit.
 
+## Extrude
+
+Select a planar sketch, standalone planar wire, or connected edges of an
+existing surface, then click **Extrude**. Chain Selection uses the same
+connected/naked-edge behavior as Loft. Set the axial **Length** and optional
+**Reverse direction**. The sketch normal supplies the starting direction;
+for other planar wires a deterministic plane normal is used. A lone straight
+surface edge needs a unique planar adjacent face to determine a plane.
+
+- **Taper angle**: zero is a straight normal extrusion. Positive expands
+  a closed section, negative shrinks it. For an open curve the positive
+  side follows the ordered curve tangent crossed with the profile-plane
+  normal. Taper supports smooth line/arc/spline chains and closed
+  sharp-cornered profiles when the native offset retains their topology.
+- **Start fillet**: available for nonzero taper; set a radius in mm. The
+  circular transition begins at the original profile and becomes tangent
+  to the requested taper. For a sketch it starts along the sketch normal.
+  For actual surface edges it derives a common starting slope from the
+  unique adjacent support faces, including already-tapered and planar
+  supports. The entire fillet and straight tapered segment fit into Length.
+  Sampled G1 to the source surface is verified within 0.5 degrees; rounded
+  internal seams are checked within 0.1 degrees.
+- Lines and circular arcs use analytic geometry (planes, cylinders, cones,
+  circular transition surfaces). Smooth NURBS edges retain their exact
+  rational base curve with fitted unit planar normal vectors; the fitting
+  is checked at sampled points to a vector error no greater than 0.000005,
+  tightened for longer offsets. The resulting radius/offset for general
+  splines is consequently approximate, not a mathematically exact offset.
+  The Geometry Method and Start Continuity properties report the method.
+
+Start fillet requires tangent-connected profile edges, a consistent adjacent
+support slope if using a surface edge, a radius that fits the length, and no
+offset collapse. Sharp joints, ambiguous supports and varying support slopes
+are rejected rather than losing G1 silently. Sharp-cornered open profiles
+can be extruded at zero taper; their tapered form is not supported in this
+version. Extrude does not cap or merge surfaces. Use Patch and Stitch for a
+solid, then Thickness as needed. The sources stay available for editing.
+
+## Boundary Surface
+
+Select curves and/or actual surface edges forming **one closed loop**.
+Click **Boundary Surface** and use Add selection to fill the two lists:
+Boundary Curves (sketches, standalone curves and 3D curves) and Boundary
+Edges (actual edges of existing faces). Chain Selection is optional and
+off by default so that individual edge constraints are easy to select.
+
+Each Boundary Edge has its own **Position (G0)** or **Tangent (G1)**
+setting. Curves always use Position because they have no adjacent surface
+tangent plane. Tangent uses the unique face adjoining the selected edge
+and is checked at sampled points to 0.5 degrees. Ambiguous interior edges
+are rejected for Tangent; select a free edge or use an isolated support
+surface. The boundary must be followed within a sampled 0.0001 mm tolerance.
+Planar loops without conflicting tangent conditions produce an exact planar
+face; other loops use FreeCAD's native constrained filling. Invalid or
+incompatible conditions are reported rather than silently falling back to G0.
+
+The result is one editable, uncapped surface. No guide curves, interior
+constraints, G2, holes, or multiple loops in this first version. Use Stitch
+to join the result to other surface objects. Patch remains the quick cap
+command (including its global G0/G1/G2 and optional Join).
+
 ## Testing
 
-31 automated geometry/regression tests pass with the installed Linux
+39 automated geometry/regression tests pass with the installed Linux
 FreeCAD 1.0.0 engine. They cover existing Loft and Blend Curve cases, exact
 straight-span geometry within tolerance, source positions, G1 tangent planes,
 Patch G0/G1/G2, save/reload, Stitch (separate caps, open/closed shells,
@@ -230,6 +291,15 @@ basic check; the same GeomAbs_C0 findings remain. A perpendicular-to-
 planar-tangent slot/circle Loft passes the G1 and closed-solid checks and
 +1 mm Thickness, but -0.5 and -1 mm inward Thickness failed in this test.
 
+New Extrude and Boundary Surface regression tests cover exact circle
+taper/fillet radius and reverse direction, a rotated open-line sketch,
+G1 from both a normal and a tapered source surface, a five-edge matched
+Loft boundary, a smooth elliptical profile, rejected collapse/unsupported
+conditions, individually selected mixed G0/G1 boundary edges, and file
+save/reopen. The round Extrude plus Patch and Stitch passes both basic and
+detailed BOP Thickness checks at -1 and +1 mm; the filleted slot also passes
+the -1 mm Thickness check.
+
 **Before every Loft release:** run all tests including
 `tests/test_patch_thickness.py`, `tests/test_stitch.py` and `tests/test_surface_extension.py`. If Thickness fails or a new detailed
 BOP error appears, investigate before publishing and document any remaining
@@ -239,7 +309,7 @@ Run with FreeCAD Python and the workbench root on its import path:
 ```sh
 python -m unittest discover -s tests -v
 ```
-The Qt panel interactions and scene graph labels were tested offscreen
+The Qt panel interactions (including both new commands) and scene graph labels were tested offscreen
 with real FreeCAD geometry and a mocked GUI. Actual toolbars, view picking,
 and marker appearance in Windows FreeCAD 26.3 still need verification.
 

@@ -523,3 +523,9 @@ def register_commands():
 
     from .stitch_gui import StitchCommand
     Gui.addCommand("CampsmithSurface_Stitch", StitchCommand())
+
+    from .extrude_gui import ExtrudeCommand
+    Gui.addCommand("CampsmithSurface_Extrude", ExtrudeCommand())
+
+    from .boundary_gui import BoundaryCommand
+    Gui.addCommand("CampsmithSurface_Boundary", BoundaryCommand())
