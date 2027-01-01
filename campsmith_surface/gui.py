@@ -519,3 +519,6 @@ def register_commands():
 
     from .patch_gui import PatchCommand
     Gui.addCommand("CampsmithSurface_Patch", PatchCommand())
+
+    from .stitch_gui import StitchCommand
+    Gui.addCommand("CampsmithSurface_Stitch", StitchCommand())

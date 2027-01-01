@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.4.0 — Create Sketch, numbered Loft profiles, matched G1 skin, Patch and Thickness checks.
+Version 0.5.0 — Stitch surfaces into one shell or automatically create a solid when closed.
 
 ## Install
 
@@ -142,13 +142,36 @@ Guide-rail support in Loft is a future feature.
    each selected edge and may fail for incompatible constraints. This version
    applies a single continuity setting to the loop; ambiguous support faces
    and inner holes are not yet supported.
-4. For a separate patch, leave **Join to source surface** off. To cap a Loft,
-   enable Join. The first Patch sews onto the Loft into an open shell; select
+4. For separate patches to combine using Stitch, leave **Join to source surface** off.
+   Alternatively, to cap a Loft one end at a time, enable Join. The first Patch sews onto the Loft into an open shell; select
    the other end on that output and repeat Patch with Join enabled. The second
    Patch generates one solid when the shell is closed. Join hides the source
    on acceptance but retains its parametric reference.
 5. Double-click the feature to edit. Select both cap faces of the closed solid
    and run FreeCAD's Part Thickness to create an open-ended hollow solid.
+
+## Stitch
+
+Select two or more existing surface or shell objects in the tree (Ctrl-click)
+or click their faces in the 3D view, then run **Stitch**. Each pick represents
+the **entire source object**, including every face of a Loft. For example,
+select a Surface Loft and two independent Surface Patch features.
+
+- The task panel lists editable sources and previews the result.
+- An edge-connected, valid open result becomes a **Shell** and reports its
+  remaining free edges. A completely closed, valid result automatically becomes
+  a **Solid**. Disconnected, non-manifold or invalid joins are rejected.
+- The default sewing tolerance is 0.0001 mm. Native sewing with existing
+  tolerances is attempted first; the working tolerance is used only when it
+  improves connectivity or closes remaining edges. The preview reports if a
+  retry was used and the actual resulting maximum BRep tolerance. This is a
+  kernel sewing tolerance, not a guaranteed dimensional gap limit.
+- **Hide source surfaces after OK** is enabled by default. Sources remain
+  parametric references; double-click Stitch to edit or recompute after a
+  source changes. No source surfaces are deleted or moved.
+- For Thickness, select both cap faces of the resulting solid and use the
+  native **Part Thickness** operation. Stitch is a topological operation, not
+  a G1/G2 surface-blending or arbitrary gap-filling tool.
 
 ### Check Thickness
 
@@ -162,10 +185,11 @@ end loops and is manually triggered to avoid expensive tests on every edit.
 
 ## Testing
 
-23 automated geometry/regression tests pass with the installed Linux
+29 automated geometry/regression tests pass with the installed Linux
 FreeCAD 1.0.0 engine. They cover existing Loft and Blend Curve cases, exact
 straight-span geometry within tolerance, source positions, G1 tangent planes,
-Patch G0/G1/G2, save/reload, cap joining and Thickness. The release regression
+Patch G0/G1/G2, save/reload, Stitch (separate caps, open/closed shells,
+tolerance retries and invalid inputs) and Thickness. The release regression
 for the reported slot–slot–circle–circle model requires the joined solid to
 pass detailed BOP checking and checks native Thickness at -0.5, -1 and +1 mm.
 All three offsets produce one valid solid by the basic OCCT check; the
@@ -174,7 +198,7 @@ faces. This limitation is recorded, not a claim of manufacturing-ready
 geometry. The ordinary cylindrical control passes both checks.
 
 **Before every Loft release:** run all tests including
-`tests/test_patch_thickness.py`. If Thickness fails or a new detailed
+`tests/test_patch_thickness.py` and `tests/test_stitch.py`. If Thickness fails or a new detailed
 BOP error appears, investigate before publishing and document any remaining
 known limitation. For a custom model use Check Thickness in the Loft panel.
 

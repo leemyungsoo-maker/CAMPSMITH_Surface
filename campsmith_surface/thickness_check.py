@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Non-destructive cap and Thickness diagnostic for an open loft shell."""
 import Part
-from .patch import free_edge_indices,make_patch,join_patch
+from .patch import free_edge_indices,make_patch
+from .stitch import stitch_shapes
 
 
 def capped_loft(shell):
@@ -11,8 +12,8 @@ def capped_loft(shell):
     if len(groups)!=2 or not all(Part.Wire(g).isClosed() for g in groups):
         raise ValueError("Thickness check needs exactly two closed end boundaries.")
     caps=[make_patch(g) for g in groups]
-    solid=join_patch(join_patch(shell,caps[0]),caps[1])
-    if not solid.Solids:raise ValueError("The two patches did not close the loft into a solid.")
+    solid,free,_=stitch_shapes([shell]+caps)
+    if free or not solid.Solids:raise ValueError("The two patches did not close the loft into a solid.")
     cap_faces=[]
     for cap in caps:
         matches=[f for f in solid.Faces if abs(f.Area-cap.Area)<=max(1e-5,cap.Area*1e-7)
