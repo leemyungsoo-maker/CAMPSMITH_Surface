@@ -10,12 +10,24 @@ except ImportError:
     except ImportError:
         from PySide2 import QtCore, QtWidgets
 from . import icon_path
-from .loft import create_loft, profile_wire, normalize_refs, SurfaceLoft
+from .loft import create_loft, profile_wire, normalize_refs, SurfaceLoft, connected_edge_names
+from .segments import SPAN_MODES
 from .end_conditions import CONDITIONS
 
 
-def selected_profiles(doc, exclude=None):
+def chain_preference():
+    return App.ParamGet("User parameter:BaseApp/Preferences/Mod/CampsmithSurface").GetBool("ChainSelection",True)
+
+
+def selection_chain(obj,sub,chain):
+    if chain and sub.startswith("Edge") and not obj.Shape.Faces:
+        return connected_edge_names(obj,sub)
+    return [sub] if sub else []
+
+
+def selected_profiles(doc, exclude=None, chain=None):
     """Group selected edges into one profile per source object, in selection order."""
+    if chain is None:chain=chain_preference()
     refs = []
     for sel in Gui.Selection.getSelectionEx():
         source = sel.Object
@@ -41,14 +53,15 @@ def selected_profiles(doc, exclude=None):
                 sub = name
             if sub and not sub.startswith(("Edge", "Wire")):
                 continue
+            picked=selection_chain(obj,sub,chain)
             existing = next((row for row in refs if row[0] == obj), None)
             if existing:
-                if sub and existing[1] and sub not in existing[1]:
-                    existing[1].append(sub)
+                if sub and existing[1]:
+                    existing[1].extend(n for n in picked if n not in existing[1])
                 elif not sub:
                     existing[1][:] = []
             else:
-                refs.append((obj, [sub] if sub else []))
+                refs.append((obj,picked))
     return refs
 
 
@@ -78,6 +91,7 @@ class EndControls:
         self.panel,self.prefix=panel,prefix
         obj=panel.obj
         box=QtWidgets.QGroupBox(prefix+" Condition")
+        self.box=box
         grid=QtWidgets.QFormLayout(box)
         self.condition=QtWidgets.QComboBox()
         self.condition.addItems(CONDITIONS)
@@ -140,7 +154,9 @@ class LoftPanel:
         self.obj, self.doc = obj, obj.Document
         self.is_new = is_new
         SurfaceLoft.add_end_properties(obj)
+        SurfaceLoft.add_span_properties(obj)
         self.finished = False
+        self.observing=False
         self.refs = [(source, list(names)) for source, names in obj.Profiles]
         self.form = QtWidgets.QWidget()
         self.form.setWindowTitle("Surface Loft")
@@ -150,6 +166,10 @@ class LoftPanel:
         self.list.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
         self.list.setMaximumHeight(120)
         layout.addWidget(self.list)
+        self.chain=QtWidgets.QCheckBox("Chain Selection")
+        self.chain.setChecked(chain_preference())
+        self.chain.setToolTip("Click one edge of a sketch or wire to add its entire connected chain.")
+        layout.addWidget(self.chain)
         row = QtWidgets.QHBoxLayout()
         for title, action in (("Add selection", self.add_selection),
                               ("Remove", self.remove)):
@@ -170,6 +190,23 @@ class LoftPanel:
         self.closed.setChecked(obj.ClosedLoft)
         layout.addWidget(self.ruled)
         layout.addWidget(self.closed)
+        self.span_group=QtWidgets.QGroupBox("Span Type")
+        span_layout=QtWidgets.QVBoxLayout(self.span_group)
+        self.span_table=QtWidgets.QTableWidget(0,2)
+        self.span_table.setHorizontalHeaderLabels(["Profiles","Type"])
+        self.span_table.verticalHeader().setVisible(False)
+        self.span_table.horizontalHeader().setStretchLastSection(True)
+        self.span_table.setMaximumHeight(120)
+        self.span_table.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
+        span_layout.addWidget(self.span_table)
+        self.g1=QtWidgets.QCheckBox("G1 at ruled/smooth junctions")
+        self.g1.setChecked(obj.G1Transitions)
+        self.g1.toggled.connect(self.refresh)
+        span_layout.addWidget(self.g1)
+        layout.addWidget(self.span_group)
+        self.span_combos=[]
+        self.span_pairs=[]
+        self.initial_modes=list(obj.SpanModes)
         degree = QtWidgets.QHBoxLayout()
         degree.addWidget(QtWidgets.QLabel("Maximum degree"))
         self.degree = QtWidgets.QSpinBox()
@@ -182,7 +219,7 @@ class LoftPanel:
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        hint = QtWidgets.QLabel("Select a sketch, wire or connected edges, then Add selection.")
+        hint = QtWidgets.QLabel("Chain ON: click an edge to add its connected profile. Chain OFF: select edges and Add selection.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
         for checkbox in (self.ruled, self.closed):
@@ -190,6 +227,59 @@ class LoftPanel:
         self.degree.valueChanged.connect(self.refresh)
         self.sync_list()
         self.refresh()
+        try:
+            Gui.Selection.addObserver(self)
+            self.observing=True
+        except Exception:
+            pass
+
+    def cleanup(self):
+        if self.observing:
+            try:Gui.Selection.removeObserver(self)
+            except Exception:pass
+            self.observing=False
+
+    def addSelection(self,docname,objname,subname,point):
+        if self.finished or not self.chain.isChecked() or docname!=self.doc.Name:
+            return
+        source=self.doc.getObject(objname)
+        if not source:return
+        obj,sub=subobject_ref(source,subname)
+        if obj==self.obj or not hasattr(obj,"Shape") or not sub.startswith("Edge"):
+            return
+        if any(ref[0]==obj for ref in self.refs):return
+        try:
+            names=selection_chain(obj,sub,True)
+            profile_wire(obj,names)
+        except Exception as exc:
+            self.status.setText(str(exc));return
+        self.refs.append((obj,names))
+        self.sync_list(len(self.refs)-1)
+        self.refresh()
+
+    @staticmethod
+    def ref_key(ref):
+        source,names=ref
+        return (source.Name if source else "",tuple(sorted(n for n in names if n)))
+
+    def sync_spans(self):
+        old={pair:combo.currentText() for pair,combo in zip(self.span_pairs,self.span_combos)}
+        first=not self.span_pairs and bool(self.initial_modes)
+        self.span_pairs=[(self.ref_key(a),self.ref_key(b)) for a,b in zip(self.refs,self.refs[1:])]
+        self.span_combos=[]
+        self.span_table.setRowCount(len(self.span_pairs))
+        for i,pair in enumerate(self.span_pairs):
+            item=QtWidgets.QTableWidgetItem("{} → {}".format(i+1,i+2))
+            item.setFlags(item.flags() & ~QtCore.Qt.ItemIsEditable)
+            self.span_table.setItem(i,0,item)
+            combo=QtWidgets.QComboBox()
+            combo.addItems(SPAN_MODES)
+            initial=self.initial_modes[i] if first and i<len(self.initial_modes) else "Smooth"
+            combo.setCurrentText(old.get(pair,old.get((pair[1],pair[0]),initial)))
+            self.span_table.setCellWidget(i,1,combo)
+            combo.currentIndexChanged.connect(self.refresh)
+            self.span_combos.append(combo)
+        self.initial_modes=[]
 
     def getStandardButtons(self):
         buttons = QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
@@ -204,10 +294,11 @@ class LoftPanel:
             self.list.addItem(label)
         if 0 <= index < self.list.count():
             self.list.setCurrentRow(index)
+        self.sync_spans()
     
     def add_selection(self):
         added = []
-        for source, names in selected_profiles(self.doc, self.obj):
+        for source, names in selected_profiles(self.doc, self.obj,self.chain.isChecked()):
             if any(row[0] == source for row in self.refs):
                 continue
             try:
@@ -245,8 +336,19 @@ class LoftPanel:
         self.obj.Ruled = self.ruled.isChecked()
         self.obj.ClosedLoft = self.closed.isChecked()
         self.obj.MaxDegree = self.degree.value()
+        modes=[combo.currentText() for combo in self.span_combos]
+        self.obj.SpanModes=modes
+        self.obj.G1Transitions=self.g1.isChecked()
+        spans_enabled=not (self.ruled.isChecked() or self.closed.isChecked())
+        self.span_group.setEnabled(spans_enabled)
+        self.g1.setEnabled(spans_enabled and "Ruled" in modes and "Smooth" in modes)
+        first_ruled=spans_enabled and bool(modes) and modes[0]=="Ruled"
+        last_ruled=spans_enabled and bool(modes) and modes[-1]=="Ruled"
         self.start_controls.write()
         self.end_controls.write()
+        for control,is_ruled in ((self.start_controls,first_ruled),(self.end_controls,last_ruled)):
+            control.box.setEnabled(not is_ruled)
+            control.box.setTitle(control.prefix+" Condition"+(" (Ruled span)" if is_ruled else ""))
         self.doc.recompute()
         self.valid = (self.obj.StatusMessage == "OK" and
                       not self.obj.Shape.isNull())
@@ -263,6 +365,8 @@ class LoftPanel:
         if not self.valid:
             return False
         self.finished = True
+        self.cleanup()
+        App.ParamGet("User parameter:BaseApp/Preferences/Mod/CampsmithSurface").SetBool("ChainSelection",self.chain.isChecked())
         # Keep inputs visible: the user can inspect and hide them as desired.
         self.doc.commitTransaction()
         Gui.Control.closeDialog()
@@ -271,6 +375,7 @@ class LoftPanel:
     def reject(self):
         if not self.finished:
             self.finished = True
+            self.cleanup()
             self.doc.abortTransaction()
             self.doc.recompute()
         Gui.Control.closeDialog()

@@ -3,6 +3,7 @@
 import FreeCAD as App
 import Part
 from .end_conditions import CONDITIONS, constrained_loft
+from .segments import SPAN_MODES,mixed_loft
 
 
 def _world_shape(obj, subname):
@@ -50,8 +51,34 @@ def profile_wire(obj, subnames=()):
     return wire
 
 
+def connected_edge_names(obj, seed, tolerance=1e-6):
+    """Return one connected component of source edges, including the clicked edge.
+
+    Connection is through endpoints only; crossings of curve interiors do not
+    join chains. Disconnected sketch contours are deliberately not included.
+    """
+    if not seed.startswith("Edge") or not seed[4:].isdigit():
+        return [seed]
+    edges=obj.Shape.Edges
+    index=int(seed[4:])-1
+    if not 0<=index<len(edges):
+        raise ValueError("Selected edge no longer exists.")
+    points=[[v.Point for v in e.Vertexes] for e in edges]
+    visited={index}; pending=[index]
+    while pending:
+        i=pending.pop()
+        for j,ends in enumerate(points):
+            if j in visited:continue
+            if any((a-b).Length<=tolerance for a in points[i] for b in ends):
+                visited.add(j);pending.append(j)
+    # Retain the picked edge as the first reference; wire construction
+    # itself uses OCC edge sorting.
+    return [seed]+["Edge"+str(i+1) for i in sorted(visited) if i!=index]
+
+
 def build_surface(profiles, ruled=False, closed=False, max_degree=5,
-                  start_spec=("Free",1.0,0.0,None), end_spec=("Free",1.0,0.0,None)):
+                  start_spec=("Free",1.0,0.0,None), end_spec=("Free",1.0,0.0,None),
+                  span_modes=(),g1_transitions=True):
     """Return a non-solid loft in the order of the provided references."""
     if len(profiles) < 2:
         raise ValueError("Select at least two profiles.")
@@ -73,6 +100,13 @@ def build_surface(profiles, ruled=False, closed=False, max_degree=5,
         wires.append(wire)
     if len({wire.isClosed() for wire in wires}) != 1:
         raise ValueError("Do not mix open and closed profiles.")
+    if not ruled and not closed and span_modes:
+        if len(span_modes)!=len(wires)-1 or any(m not in SPAN_MODES for m in span_modes):
+            raise ValueError("There must be one Smooth/Ruled setting for every profile pair.")
+        if "Ruled" in span_modes:
+            # Outer conditions are governed by the outer ruled spans. The
+            # editable conditions remain active where the outer span is Smooth.
+            return mixed_loft(wires,profiles,span_modes,max_degree,start_spec,end_spec,g1_transitions)
     shape = Part.makeLoft(wires, False, bool(ruled), bool(closed), int(max_degree))
     if start_spec[0] != "Free" or end_spec[0] != "Free":
         if ruled or closed:
@@ -99,6 +133,7 @@ class SurfaceLoft:
                         "Last modelling result.")
         obj.setEditorMode("StatusMessage", 1)
         self.add_end_properties(obj)
+        self.add_span_properties(obj)
         obj.Proxy = self
 
     @staticmethod
@@ -118,15 +153,28 @@ class SurfaceLoft:
                 obj.addProperty("App::PropertyLinkSub", prefix+"Face", "End Conditions",
                                 "Optional supporting face for tangent or perpendicular condition.")
 
+    @staticmethod
+    def add_span_properties(obj):
+        if "SpanModes" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyStringList","SpanModes","Loft",
+                            "One Smooth/Ruled setting per adjacent profile pair. Empty uses the original smooth loft.")
+            obj.SpanModes=[]
+        if "G1Transitions" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyBool","G1Transitions","Loft",
+                            "Match tangent planes where a ruled span meets a smooth span.")
+            obj.G1Transitions=True
+
     def onDocumentRestored(self, obj):
         self.add_end_properties(obj)
+        self.add_span_properties(obj)
 
     def execute(self, obj):
         try:
             result = build_surface(obj.Profiles, obj.Ruled, obj.ClosedLoft,
                                    obj.MaxDegree,
                                    (str(obj.StartCondition),obj.StartMagnitude,obj.StartAngle,obj.StartFace),
-                                   (str(obj.EndCondition),obj.EndMagnitude,obj.EndAngle,obj.EndFace))
+                                   (str(obj.EndCondition),obj.EndMagnitude,obj.EndAngle,obj.EndFace),
+                                   obj.SpanModes,obj.G1Transitions)
             obj.Shape = result
             obj.StatusMessage = "OK"
         except Exception as exc:

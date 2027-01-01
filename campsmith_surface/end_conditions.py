@@ -66,7 +66,7 @@ def _support_face(ref, wire, obj, required):
 
 class EndCondition:
     def __init__(self, kind, magnitude, angle, face_ref, wire, neighbor, obj):
-        if kind not in CONDITIONS:
+        if kind not in CONDITIONS and kind != "FixedDirection":
             raise ValueError("Unknown end condition: " + str(kind))
         if magnitude <= 0:
             raise ValueError("End magnitude must be positive.")
@@ -82,6 +82,9 @@ class EndCondition:
             raise ValueError("Coincident or degenerate profiles.")
         self.face = None
         self.normal = None
+        if kind == "FixedDirection":
+            self.normal = unit(face_ref)
+            return
         if kind in ("Tangent to Face", "Perpendicular to Face"):
             self.face = _support_face(face_ref, wire, obj, kind == "Tangent to Face")
         if kind != "Free" and not self.face:
@@ -97,7 +100,7 @@ class EndCondition:
             n = unit(self.face.normalAt(u,v))
             if n.dot(self.toward) < 0:
                 n = -n
-        if self.kind == "Perpendicular to Face":
+        if self.kind in ("Perpendicular to Face","FixedDirection"):
             return n
         cross = unit(n.cross(t))
         if self.kind == "Direction":
@@ -203,7 +206,7 @@ def _fit_row(s, condition, at_low, adjacent_v, tolerance):
     weights, basis = _basis(s, boundary)
     count = s.NbUPoles
     # A constant normal is exact and requires no numerical solve.
-    if condition.kind in ("Direction","Perpendicular to Face") and condition.face is None and abs(condition.angle)<1e-12:
+    if condition.kind in ("Direction","Perpendicular to Face","FixedDirection") and condition.face is None and abs(condition.angle)<1e-12:
         vectors = [condition.normal*displacement]*count
     else:
         samples = max(31, 3*count)

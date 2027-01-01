@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.2.0 — Surface Loft with end conditions; Blend Curve.
+Version 0.3.0 — Mixed ruled/smooth Loft spans, G1 junctions and Chain Selection.
 
 ## Install
 
@@ -28,6 +28,41 @@ mixed in one operation. Each profile must be one connected wire; select edges
 from one source object for a section. Use a different source object per section.
 Closed loft joins the final section back to the first; it needs at least three
 sections. The input curves remain visible and can be hidden manually.
+
+### Chain Selection
+
+On by default. In the 3D view, click one edge of a sketch or wire; all
+edges connected to the picked edge at their endpoints are used for the
+profile. Disconnected loops in the same sketch are not included. With the
+task panel open, clicking a new edge adds its connected profile directly.
+With Chain Selection off, select individual edges and click Add selection.
+The preference applies to new picks; existing profiles are not retroactively
+changed. Solid/surface edges are not expanded automatically into branched
+networks. For those, select the required edges manually.
+
+### Mixed ruled/smooth spans
+
+The **Span Type** table assigns a type to each consecutive profile pair.
+Smooth runs share a single loft; Ruled intervals are built with straight
+generators and then sewn to their neighbors. For example, for slot, slot,
+circle, circle:
+
+| Profiles | Type |
+|---|---|
+| 1 → 2 | Ruled |
+| 2 → 3 | Smooth |
+| 3 → 4 | Ruled |
+
+Leave **G1 at ruled/smooth junctions** enabled (default). The transition
+then matches the tangent planes on the neighboring ruled intervals.
+Automatic G1 currently requires the two profiles of each adjacent ruled
+interval to be identical up to a translation. This includes normal
+extrusions and oblique translations; a tapered, scaled or twisted ruled
+span is rejected when automatic G1 is requested. Switch G1 off to permit
+such spans without a continuity guarantee. The end condition is governed
+by the ruled span where the outermost span is Ruled. Global Ruled surface
+and Closed loft controls use the original behavior and disable the Span
+Type table.
 
 ### Start and End Conditions
 
@@ -78,10 +113,11 @@ Guide-rail support in Loft is a future feature.
 
 ## Testing
 
-13 automated geometry/regression tests pass with the installed Linux
+19 automated geometry/regression tests pass with the installed Linux
 FreeCAD 1.0.0 engine. They include tangent/perpendicular face tests,
 endpoint curvature tests, intermediate profile preservation, magnitude
-changes, save/reload and migration from v0.1. The Qt panel interactions
+changes, chain-selection isolation, mixed slot-to-circle lofts with exact
+straight spans and sampled G1 joints, save/reload and migration from v0.1. The Qt panel interactions
 were tested offscreen with real FreeCAD document objects and a mocked GUI.
 Actual interaction in Windows FreeCAD 26.3 (including 3D picking and
 markers) still needs verification.
