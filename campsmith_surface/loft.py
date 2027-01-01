@@ -78,7 +78,7 @@ def connected_edge_names(obj, seed, tolerance=1e-6):
 
 def build_surface(profiles, ruled=False, closed=False, max_degree=5,
                   start_spec=("Free",1.0,0.0,None), end_spec=("Free",1.0,0.0,None),
-                  span_modes=(),g1_transitions=True):
+                  span_modes=(),g1_transitions=True,method_report=None):
     """Return a non-solid loft in the order of the provided references."""
     if len(profiles) < 2:
         raise ValueError("Select at least two profiles.")
@@ -100,12 +100,17 @@ def build_surface(profiles, ruled=False, closed=False, max_degree=5,
         wires.append(wire)
     if len({wire.isClosed() for wire in wires}) != 1:
         raise ValueError("Do not mix open and closed profiles.")
+    if method_report is not None:method_report.append("Native Loft")
     if not ruled and not closed and span_modes:
         if len(span_modes)!=len(wires)-1 or any(m not in SPAN_MODES for m in span_modes):
             raise ValueError("There must be one Smooth/Ruled setting for every profile pair.")
         if "Ruled" in span_modes:
             # Outer conditions are governed by the outer ruled spans. The
             # editable conditions remain active where the outer span is Smooth.
+            from .smooth_skin import eligible
+            if method_report is not None:
+                method_report[0]=("Matched skin (sampled section fit ≤ 0.00005 mm)"
+                                  if eligible(wires,span_modes,g1_transitions) else "Mixed native Loft")
             return mixed_loft(wires,profiles,span_modes,max_degree,start_spec,end_spec,g1_transitions)
     shape = Part.makeLoft(wires, False, bool(ruled), bool(closed), int(max_degree))
     if start_spec[0] != "Free" or end_spec[0] != "Free":
@@ -134,6 +139,7 @@ class SurfaceLoft:
         obj.setEditorMode("StatusMessage", 1)
         self.add_end_properties(obj)
         self.add_span_properties(obj)
+        self.add_method_property(obj)
         obj.Proxy = self
 
     @staticmethod
@@ -164,22 +170,32 @@ class SurfaceLoft:
                             "Match tangent planes where a ruled span meets a smooth span.")
             obj.G1Transitions=True
 
+    @staticmethod
+    def add_method_property(obj):
+        if "GeometryMethod" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyString","GeometryMethod","Loft","Geometry algorithm and nominal section fit tolerance.")
+            obj.setEditorMode("GeometryMethod",1)
+
     def onDocumentRestored(self, obj):
         self.add_end_properties(obj)
         self.add_span_properties(obj)
+        self.add_method_property(obj)
 
     def execute(self, obj):
         try:
+            method=[]
             result = build_surface(obj.Profiles, obj.Ruled, obj.ClosedLoft,
                                    obj.MaxDegree,
                                    (str(obj.StartCondition),obj.StartMagnitude,obj.StartAngle,obj.StartFace),
                                    (str(obj.EndCondition),obj.EndMagnitude,obj.EndAngle,obj.EndFace),
-                                   obj.SpanModes,obj.G1Transitions)
+                                   obj.SpanModes,obj.G1Transitions,method)
+            obj.GeometryMethod=method[0]
             obj.Shape = result
             obj.StatusMessage = "OK"
         except Exception as exc:
             # Never leave a stale surface visible when a dependency is invalid.
             obj.Shape = Part.Shape()
+            obj.GeometryMethod=""
             obj.StatusMessage = str(exc)
             raise RuntimeError("Campsmith Surface Loft: " + str(exc)) from exc
 

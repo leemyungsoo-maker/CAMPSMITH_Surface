@@ -48,6 +48,9 @@ def mixed_loft(wires, profiles, modes, max_degree, start_spec, end_spec, g1=True
     count=len(wires)
     if len(modes)!=count-1 or any(m not in SPAN_MODES for m in modes):
         raise ValueError("There must be one Smooth/Ruled setting for every profile pair.")
+    from .smooth_skin import eligible, common_skin
+    if eligible(wires,modes,g1):
+        return common_skin(wires,max_degree)
     scale=max(w.BoundBox.DiagonalLength for w in wires)
     tol=max(1e-4,scale*2e-6)
     chunks=[]

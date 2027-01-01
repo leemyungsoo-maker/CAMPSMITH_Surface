@@ -149,13 +149,53 @@ class EndControls:
         self.update_state()
 
 
+class ProfileLabels:
+    """Transient, camera-facing 3D profile numbers; not saved in the model."""
+    def __init__(self):
+        self.root=None;self.graph=None
+        try:
+            from pivy import coin
+            self.coin=coin
+            self.graph=Gui.activeDocument().activeView().getSceneGraph()
+            self.root=coin.SoAnnotation();self.graph.addChild(self.root)
+        except Exception:self.root=None
+
+    def update(self,refs):
+        if self.root is None:return
+        c=self.coin
+        try:
+            self.root.removeAllChildren()
+            for i,(obj,names) in enumerate(refs,1):
+                try:
+                    wire=profile_wire(obj,names)
+                    edge=max(wire.Edges,key=lambda e:e.Length)
+                    p=edge.valueAt((edge.FirstParameter+edge.LastParameter)/2)
+                except Exception:continue
+                node=c.SoSeparator()
+                trans=c.SoTranslation();trans.translation.setValue(p.x,p.y,p.z)
+                material=c.SoMaterial();material.diffuseColor.setValue(.9,.32,.05)
+                font=c.SoFont();font.name.setValue("Arial:Bold");font.size.setValue(22.)
+                label=c.SoText2();label.string.setValue(str(i));label.justification.setValue(c.SoText2.CENTER)
+                for child in (trans,material,font,label):node.addChild(child)
+                self.root.addChild(node)
+        except Exception:pass
+
+    def close(self):
+        if self.root is not None and self.graph is not None:
+            try:self.graph.removeChild(self.root)
+            except Exception:pass
+        self.root=None
+
+
 class LoftPanel:
     def __init__(self, obj, is_new=False):
         self.obj, self.doc = obj, obj.Document
         self.is_new = is_new
         SurfaceLoft.add_end_properties(obj)
         SurfaceLoft.add_span_properties(obj)
+        SurfaceLoft.add_method_property(obj)
         self.finished = False
+        self.labels=ProfileLabels()
         self.observing=False
         self.refs = [(source, list(names)) for source, names in obj.Profiles]
         self.form = QtWidgets.QWidget()
@@ -216,6 +256,15 @@ class LoftPanel:
         layout.addLayout(degree)
         self.start_controls=EndControls(self,"Start",layout)
         self.end_controls=EndControls(self,"End",layout)
+        check_row=QtWidgets.QHBoxLayout()
+        self.thickness=QtWidgets.QDoubleSpinBox()
+        self.thickness.setDecimals(3);self.thickness.setRange(-1000.,1000.)
+        self.thickness.setValue(-1.);self.thickness.setSuffix(" mm")
+        self.thickness_button=QtWidgets.QPushButton("Check Thickness")
+        self.thickness_button.setToolTip("Temporarily cap both ends, create a solid and test Thickness. Does not change the loft.")
+        self.thickness_button.clicked.connect(self.check_thickness)
+        check_row.addWidget(self.thickness);check_row.addWidget(self.thickness_button)
+        layout.addLayout(check_row)
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -234,6 +283,7 @@ class LoftPanel:
             pass
 
     def cleanup(self):
+        self.labels.close()
         if self.observing:
             try:Gui.Selection.removeObserver(self)
             except Exception:pass
@@ -287,14 +337,15 @@ class LoftPanel:
 
     def sync_list(self, index=-1):
         self.list.clear()
-        for source, names in self.refs:
-            label = source.Label if source else "(missing source)"
+        for i,(source, names) in enumerate(self.refs,1):
+            label = str(i)+". "+(source.Label if source else "(missing source)")
             if names and names[0]:
                 label += "  [" + ", ".join(names) + "]"
             self.list.addItem(label)
         if 0 <= index < self.list.count():
             self.list.setCurrentRow(index)
         self.sync_spans()
+        self.labels.update(self.refs)
     
     def add_selection(self):
         added = []
@@ -347,16 +398,30 @@ class LoftPanel:
         self.start_controls.write()
         self.end_controls.write()
         for control,is_ruled in ((self.start_controls,first_ruled),(self.end_controls,last_ruled)):
-            control.box.setEnabled(not is_ruled)
+            control.box.setEnabled(spans_enabled and not is_ruled)
             control.box.setTitle(control.prefix+" Condition"+(" (Ruled span)" if is_ruled else ""))
         self.doc.recompute()
         self.valid = (self.obj.StatusMessage == "OK" and
                       not self.obj.Shape.isNull())
         self.degree.setEnabled(not self.ruled.isChecked())
+        self.thickness_button.setEnabled(self.valid and not self.closed.isChecked())
         if self.valid:
-            self.status.setText("Preview ready — {} face(s).".format(len(self.obj.Shape.Faces)))
+            self.status.setText("Preview ready — {} face(s).\n{}".format(len(self.obj.Shape.Faces),self.obj.GeometryMethod))
         else:
             self.status.setText(self.obj.StatusMessage or "Select at least two profiles.")
+
+    def check_thickness(self):
+        if not self.valid:return
+        from .thickness_check import check_thickness
+        self.status.setText("Checking temporary caps and Thickness…")
+        try:
+            _,warnings=check_thickness(self.obj.Shape,self.thickness.value())
+            if warnings:
+                self.status.setText("Thickness created a valid solid, but detailed geometry check reports errors (see Report View).")
+                App.Console.PrintWarning("Campsmith Surface Thickness: "+warnings+"\n")
+            else:self.status.setText("Thickness passed — valid hollow solid and detailed geometry check.")
+        except Exception as exc:
+            self.status.setText("Thickness check failed: "+str(exc))
 
     def accept(self):
         if self.finished:
@@ -433,7 +498,24 @@ class LoftCommand:
             App.Console.PrintError("Campsmith Surface: {}\n".format(exc))
 
 
+class SketchCommand:
+    def GetResources(self):
+        return {"Pixmap": icon_path("sketch.svg"),"MenuText":"Create Sketch",
+                "ToolTip":"Create a native FreeCAD sketch using the standard Sketcher command"}
+
+    def IsActive(self):
+        return App.ActiveDocument is not None and not Gui.Control.activeDialog()
+
+    def Activated(self):
+        import SketcherGui
+        Gui.runCommand("Sketcher_NewSketch",0)
+
+
 def register_commands():
+    Gui.addCommand("CampsmithSurface_Sketch", SketchCommand())
     Gui.addCommand("CampsmithSurface_Loft", LoftCommand())
     from .blend_gui import BlendCommand
     Gui.addCommand("CampsmithSurface_BlendCurve", BlendCommand())
+
+    from .patch_gui import PatchCommand
+    Gui.addCommand("CampsmithSurface_Patch", PatchCommand())

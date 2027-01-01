@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.3.0 — Mixed ruled/smooth Loft spans, G1 junctions and Chain Selection.
+Version 0.4.0 — Create Sketch, numbered Loft profiles, matched G1 skin, Patch and Thickness checks.
 
 ## Install
 
@@ -13,12 +13,19 @@ Alternatively, download the ZIP from GitHub and extract the workbench folder int
 the campsmith_surface directory immediately inside that folder. Restart FreeCAD
 and select **Campsmith Surface** from the workbench selector.
 
+## Create Sketch
+
+Use **Create Sketch** in the Campsmith Surface toolbar. It opens the native
+FreeCAD Sketcher command, including the normal plane/attachment selection.
+
 ## Loft
 
 1. Create two or more sketches or wire objects on separate planes.
 2. Select them in the order the surface should pass through them (Ctrl-click).
 3. In Campsmith Surface, click **Loft**.
 4. Add or remove profiles, change their order, or choose Ruled surface.
+   The profile list and transient numbers in the 3D view match the Span Type table;
+   numbers update on reordering and disappear when the task panel closes.
 5. Confirm the preview, click OK. The resulting open shell has no end caps.
 6. Double-click Surface Loft in the tree to change its parameters, or edit the
    source sketches and recompute.
@@ -63,6 +70,19 @@ such spans without a continuity guarantee. The end condition is governed
 by the ruled span where the outermost span is Ruled. Global Ruled surface
 and Closed loft controls use the original behavior and disable the Span
 Type table.
+
+### Matched G1 transition for slot-to-circle
+
+With G1 enabled, the four-profile Ruled–Smooth–Ruled case with tangent-connected,
+closed, parallel-plane line/arc contours of different edge counts and normal
+translated outer spans uses a new common-parameter skin (maximum degree ≥ 5).
+The outer sections are straight translations, and the intermediate skin shares
+compatible quintic spline bases. All horizontal and longitudinal patch seams are
+checked at sampled points within 0.05°. The source profiles are fitted to a
+**sampled absolute tolerance of 0.00005 mm**, not preserved as exact analytic
+edges; the current geometry method is visible in the preview and Properties.
+Other Loft configurations retain the original algorithm. This is experimental,
+not a universal guarantee of offsetability.
 
 ### Start and End Conditions
 
@@ -111,16 +131,60 @@ curve feature. An output Blend Curve can be used as a curve profile by Loft.
 
 Guide-rail support in Loft is a future feature.
 
+## Patch
+
+1. Click **Patch** and select one closed boundary (or preselect its edges).
+2. With Chain Selection on, clicking a naked shell edge selects only its
+   connected free-boundary loop, not the other end or internal seams.
+3. Choose **G0 Position**, **G1 Tangent** or **G2 Curvature** and inspect the
+   preview. G0 planar loops use exact planar faces; nonplanar loops use native
+   OCCT N-sided filling. G1/G2 require a unique adjacent supporting face for
+   each selected edge and may fail for incompatible constraints. This version
+   applies a single continuity setting to the loop; ambiguous support faces
+   and inner holes are not yet supported.
+4. For a separate patch, leave **Join to source surface** off. To cap a Loft,
+   enable Join. The first Patch sews onto the Loft into an open shell; select
+   the other end on that output and repeat Patch with Join enabled. The second
+   Patch generates one solid when the shell is closed. Join hides the source
+   on acceptance but retains its parametric reference.
+5. Double-click the feature to edit. Select both cap faces of the closed solid
+   and run FreeCAD's Part Thickness to create an open-ended hollow solid.
+
+### Check Thickness
+
+The Loft task panel has a **Check Thickness** button and a signed thickness
+field (default -1 mm). It creates temporary G0 patches, sews the ends into a
+solid, removes both cap faces using the native Thickness operation, checks
+for one valid solid, and separately runs the detailed BOP geometry check.
+This does not add objects or alter the loft. A failure or detailed BOP error
+is reported, not silently treated as a pass. It requires exactly two closed
+end loops and is manually triggered to avoid expensive tests on every edit.
+
 ## Testing
 
-19 automated geometry/regression tests pass with the installed Linux
-FreeCAD 1.0.0 engine. They include tangent/perpendicular face tests,
-endpoint curvature tests, intermediate profile preservation, magnitude
-changes, chain-selection isolation, mixed slot-to-circle lofts with exact
-straight spans and sampled G1 joints, save/reload and migration from v0.1. The Qt panel interactions
-were tested offscreen with real FreeCAD document objects and a mocked GUI.
-Actual interaction in Windows FreeCAD 26.3 (including 3D picking and
-markers) still needs verification.
+23 automated geometry/regression tests pass with the installed Linux
+FreeCAD 1.0.0 engine. They cover existing Loft and Blend Curve cases, exact
+straight-span geometry within tolerance, source positions, G1 tangent planes,
+Patch G0/G1/G2, save/reload, cap joining and Thickness. The release regression
+for the reported slot–slot–circle–circle model requires the joined solid to
+pass detailed BOP checking and checks native Thickness at -0.5, -1 and +1 mm.
+All three offsets produce one valid solid by the basic OCCT check; the
+detailed BOP check still reports GeomAbs_C0 errors on the generated offset
+faces. This limitation is recorded, not a claim of manufacturing-ready
+geometry. The ordinary cylindrical control passes both checks.
+
+**Before every Loft release:** run all tests including
+`tests/test_patch_thickness.py`. If Thickness fails or a new detailed
+BOP error appears, investigate before publishing and document any remaining
+known limitation. For a custom model use Check Thickness in the Loft panel.
+
+Run with FreeCAD Python and the workbench root on its import path:
+```sh
+python -m unittest discover -s tests -v
+```
+The Qt panel interactions and scene graph labels were tested offscreen
+with real FreeCAD geometry and a mocked GUI. Actual toolbars, view picking,
+and marker appearance in Windows FreeCAD 26.3 still need verification.
 
 ## License
 

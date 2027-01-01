@@ -10,7 +10,7 @@ class CampsmithSurfaceWorkbench(Workbench):
     def Initialize(self):
         from campsmith_surface import gui
         gui.register_commands()
-        commands = ["CampsmithSurface_Loft", "CampsmithSurface_BlendCurve"]
+        commands = ["CampsmithSurface_Sketch", "CampsmithSurface_Loft", "CampsmithSurface_BlendCurve", "CampsmithSurface_Patch"]
         self.appendToolbar("Campsmith Surface", commands)
         self.appendMenu("Campsmith Surface", commands)
 
