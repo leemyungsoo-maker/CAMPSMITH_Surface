@@ -15,11 +15,17 @@ class CampsmithSurfaceWorkbench(Workbench):
         gui.register_commands()
         curves = ["CampsmithSurface_Sketch", "CampsmithSurface_BlendCurve", "CampsmithSurface_ProjectedCurve"]
         create = ["CampsmithSurface_Loft", "CampsmithSurface_Extrude", "CampsmithSurface_Sweep", "CampsmithSurface_Revolve", "CampsmithSurface_Patch", "CampsmithSurface_Boundary"]
-        edit = ["CampsmithSurface_Stitch", "CampsmithSurface_Trim", "Part_Offset", "Part_Thickness", "CampsmithSurface_Mirror", "CampsmithSurface_Fillet"]
+        edit = ["CampsmithSurface_Stitch", "CampsmithSurface_Unstitch", "CampsmithSurface_Trim", "Part_Offset", "Part_Thickness", "CampsmithSurface_Mirror", "CampsmithSurface_Fillet", "CampsmithSurface_GeometryCheck"]
+        display = ["CampsmithSurface_StandardView", "CampsmithSurface_ReflectionView", "CampsmithSurface_ZebraView"]
         self.appendToolbar("Campsmith Create Curve", curves)
         self.appendToolbar("Campsmith Create Surface", create)
         self.appendToolbar("Campsmith Edit Surface", edit)
-        self.appendMenu("Campsmith Surface", curves + create + edit)
+        self.appendToolbar("Campsmith View", display)
+        self.appendMenu("Campsmith Surface", curves + create + edit + display)
+
+    def Deactivated(self):
+        from campsmith_surface.reflection_view_gui import reset_view_mode
+        reset_view_mode()
 
     def GetClassName(self):
         return "Gui::PythonWorkbench"

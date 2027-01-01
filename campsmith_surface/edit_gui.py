@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""Live editable Mirror and edge Fillet panels."""
+"""Live editable Mirror and Fillet panels."""
 import FreeCAD as App
 import FreeCADGui as Gui
 from .gui import QtWidgets,subobject_ref
-from .edit import PLANES,create_mirror,create_fillet,plane_from_ref,is_datum_plane
+from .edit import PLANES,FILLET_MODES,create_mirror,create_fillet,plane_from_ref,is_datum_plane
 from . import icon_path,SURFACE_COLOR,SURFACE_LINE_COLOR
 
 
@@ -36,8 +36,17 @@ class EditPanel:
             btn=QtWidgets.QPushButton("Use selected plane / face");btn.clicked.connect(self.pick_face);layout.addWidget(btn)
             self.mode.currentIndexChanged.connect(self.refresh);self.offset.valueChanged.connect(self.refresh)
         else:
+            self.mode=QtWidgets.QComboBox();self.mode.addItems(FILLET_MODES);self.mode.setCurrentIndex(FILLET_MODES.index(str(obj.Mode)))
+            form.addRow("Mode",self.mode)
             self.radius=QtWidgets.QDoubleSpinBox();self.radius.setRange(.001,1e5);self.radius.setDecimals(3);self.radius.setSuffix(" mm");self.radius.setValue(obj.Radius.Value);form.addRow("Radius",self.radius)
+            self.radius_label=form.labelForField(self.radius)
+            self.auto_radius=QtWidgets.QLabel();form.addRow("Computed radius",self.auto_radius)
+            self.auto_radius_label=form.labelForField(self.auto_radius)
+            self.instructions=QtWidgets.QLabel("Select the two opposite edges of the face to round away (Ctrl for multi-selection).");self.instructions.setWordWrap(True);layout.addWidget(self.instructions)
+            self.show_source=QtWidgets.QPushButton("Show source for selection");layout.addWidget(self.show_source)
+            self.show_source.clicked.connect(self.show_source_for_selection)
             self.hide=QtWidgets.QCheckBox("Hide source on OK");self.hide.setChecked(True);layout.addWidget(self.hide)
+            self.mode.currentIndexChanged.connect(self.refresh)
             self.radius.valueChanged.connect(self.refresh)
         self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.refresh()
@@ -78,18 +87,39 @@ class EditPanel:
             ref=self.obj.PlaneFace
             self.face.setText(ref[0].Label+(" / "+", ".join(n for n in ref[1] if n) if any(ref[1]) else "") if ref and ref[0] else "None")
         else:
-            self.obj.Radius=self.radius.value();ref=self.obj.Edges
+            if self.mode.currentText()!="Full Round":self.obj.Radius=self.radius.value()
+            ref=self.obj.Edges
             self.source.setText(ref[0].Label+" / "+", ".join(ref[1]) if ref and ref[0] else "No edges")
+            self.obj.Mode=self.mode.currentText()
+            full=str(self.obj.Mode)=="Full Round"
+            self.radius.setEnabled(not full)
+            self.radius.setVisible(not full)
+            self.radius_label.setVisible(not full)
+            self.instructions.setVisible(full)
+            self.auto_radius.setVisible(full)
+            self.auto_radius_label.setVisible(full)
         self.doc.recompute()
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         if self.kind=="Fillet":
             ref=self.obj.Edges
+            self.obj.ViewObject.Visibility=self.valid
+            self.auto_radius.setText("%.6g mm"%self.obj.ComputedRadius.Value if self.valid and full else "—")
+            self.show_source.setEnabled(bool(ref and ref[0]))
             if self.valid and ref and ref[0]:
                 o=ref[0]
                 if o.Name not in self.hidden:self.hidden[o.Name]=o.ViewObject.Visibility
                 o.ViewObject.Visibility=False
             else:self.restore_sources()
         self.status.setText(self.kind+" preview ready" if self.valid else self.obj.StatusMessage)
+
+    def show_source_for_selection(self):
+        if self.kind!="Fillet":return
+        ref=self.obj.Edges
+        if ref and ref[0]:
+            o=ref[0]
+            if o.Name not in self.hidden:self.hidden[o.Name]=o.ViewObject.Visibility
+            o.ViewObject.Visibility=True
+            self.obj.ViewObject.Visibility=False
 
     def restore_sources(self):
         for name,visible in self.hidden.items():
@@ -129,7 +159,7 @@ class EditCommand:
     def __init__(self,kind):self.kind=kind
     def GetResources(self):
         return {"Pixmap":icon_path(self.kind.lower()+".svg"),"MenuText":self.kind,
-                "ToolTip":"Mirror a surface or solid with live preview" if self.kind=="Mirror" else "Round shared edges of a surface or solid"}
+                "ToolTip":"Mirror a surface or solid with live preview" if self.kind=="Mirror" else "Round shared edges or replace a middle face with a Full Round"}
     def IsActive(self):return App.ActiveDocument is not None and not Gui.Control.activeDialog()
     def Activated(self):
         doc=App.ActiveDocument

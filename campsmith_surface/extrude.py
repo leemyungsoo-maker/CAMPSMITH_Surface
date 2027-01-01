@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""Planar surface extrusion, with an optional circular start transition.
+"""Planar or directional surface extrusion, with an optional planar start transition.
 
 Line/circle boundaries retain analytic plane/cone/cylinder/torus geometry.
 Other smooth planar curves use their exact NURBS base plus a checked fitted
@@ -12,10 +12,12 @@ from .loft import profile_wire, normalize_refs, _world_shape
 from .end_conditions import unit, plane_normal, distance
 from .patch import _support, free_edge_indices, boundary_chain
 from .stitch import _inspect_shell
+from .trim_project import _direction
 
 V=App.Vector
 ANGLE_TOL=math.cos(math.radians(.1))
 POSITION_TOL=1e-4
+DIRECTIONS=("Normal","X","Y","Z","Selected")
 
 
 def planar_profile_edge_names(obj,seed,tol=1e-5):
@@ -336,14 +338,37 @@ def _start_angle(obj,names,edges,n,axis,side):
     return ref
 
 
-def build_extrude(profiles,length=10.,reverse=False,taper=0.,fillet_radius=0.):
+def build_extrude(profiles,length=10.,reverse=False,taper=0.,fillet_radius=0.,direction="Normal",direction_ref=None):
     """Return (open shape, geometry method, start-continuity information)."""
-    if len(profiles)!=1:raise ValueError("Select one planar sketch or one connected surface-edge profile.")
+    if len(profiles)!=1:raise ValueError("Select one sketch or one connected curve/edge profile.")
     obj,names=profiles[0]
     if not obj:raise ValueError("The source profile was deleted.")
     length,taper,radius=map(float,(length,taper,fillet_radius))
     if not all(map(math.isfinite,(length,taper,radius))) or length<=0 or abs(taper)>=89 or radius<0:
         raise ValueError("Use positive length, taper between -89 and 89 degrees, and nonnegative radius.")
+    if direction not in DIRECTIONS:raise ValueError("Unknown extrusion direction.")
+    if direction!="Normal":
+        if abs(taper)>1e-10 or radius:
+            raise ValueError("Directional extrusion requires zero taper and no start fillet.")
+        wire=profile_wire(obj,names)
+        axis=_direction(direction,direction_ref,profiles)
+        if reverse:axis=-axis
+        for e in wire.Edges:
+            if isinstance(e.Curve,Part.Line) and abs(unit(e.tangentAt(e.FirstParameter)).dot(axis))>1-1e-12:
+                raise ValueError("Extrusion direction is parallel to a profile edge.")
+        shape=wire.extrude(axis*length)
+        if shape.isNull() or not shape.isValid() or shape.Solids or len(shape.Faces)!=len(wire.Edges):
+            raise ValueError("Direction does not create a valid open extrusion. Check for collapsed edges.")
+        try:shape.check(True)
+        except Exception as exc:raise ValueError("Directional extrusion has invalid or intersecting geometry.") from exc
+        translated=wire.copy();translated.translate(axis*length)
+        _verify_source(wire,shape,axis,False)
+        _verify_source(translated,shape,axis,False)
+        if wire.isClosed():
+            groups=Part.sortEdges([shape.Edges[i] for i in free_edge_indices(shape)])
+            if len(groups)!=2 or not all(Part.Wire(g).isClosed() for g in groups):
+                raise ValueError("Directional extrusion did not retain two closed boundary loops.")
+        return shape,"Directional extrusion ("+direction+")","G1 to source is not enforced" if obj.Shape.Faces else "Straight directional extrusion"
     if radius and abs(taper)<1e-8:raise ValueError("Start fillet requires a nonzero taper angle.")
     wire=profile_wire(obj,names);n=_axis(wire,obj,names);axis=-n if reverse else n
     theta=math.radians(taper)
@@ -427,21 +452,32 @@ def build_extrude(profiles,length=10.,reverse=False,taper=0.,fillet_radius=0.):
 
 class SurfaceExtrude:
     def __init__(self,obj):
-        obj.addProperty("App::PropertyLinkSubList","Profile","Extrude","One planar sketch or connected edge group.")
+        obj.addProperty("App::PropertyLinkSubList","Profile","Extrude","One sketch or connected curve/edge group.")
         obj.addProperty("App::PropertyLength","Length","Extrude","Axial distance from the original profile.")
         obj.Length=10.
-        obj.addProperty("App::PropertyBool","Reversed","Extrude","Reverse normal direction.")
+        obj.addProperty("App::PropertyBool","Reversed","Extrude","Reverse extrusion direction.")
         obj.addProperty("App::PropertyFloatConstraint","TaperAngle","Extrude","Degrees; positive expands a closed profile.")
         obj.TaperAngle=(0.,-88.9,88.9,.1)
         obj.addProperty("App::PropertyLength","FilletRadius","Extrude","Optional circular start transition; zero disables.")
         obj.FilletRadius=0.
         for name in ("GeometryMethod","StartContinuity","StatusMessage"):
             obj.addProperty("App::PropertyString",name,"Extrude result");obj.setEditorMode(name,1)
+        self._direction_properties(obj)
         obj.Proxy=self
+
+    def _direction_properties(self,obj):
+        if "Direction" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyEnumeration","Direction","Extrude","Normal to planar profile, world axis or selected direction.")
+            obj.Direction=list(DIRECTIONS);obj.Direction="Normal"
+        if "DirectionReference" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyLinkSubGlobal","DirectionReference","Extrude","Straight edge, axis, planar face or datum plane.")
+
+    def onDocumentRestored(self,obj):
+        self._direction_properties(obj)
 
     def execute(self,obj):
         try:
-            obj.Shape,obj.GeometryMethod,obj.StartContinuity=build_extrude(obj.Profile,obj.Length.Value,obj.Reversed,obj.TaperAngle,obj.FilletRadius.Value)
+            obj.Shape,obj.GeometryMethod,obj.StartContinuity=build_extrude(obj.Profile,obj.Length.Value,obj.Reversed,obj.TaperAngle,obj.FilletRadius.Value,str(obj.Direction),obj.DirectionReference)
             obj.StatusMessage="OK"
         except Exception as exc:
             obj.Shape=Part.Shape();obj.GeometryMethod="";obj.StartContinuity="";obj.StatusMessage=str(exc)

@@ -4,7 +4,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from .gui import QtWidgets, selected_profiles, subobject_ref, chain_preference
 from .loft import normalize_refs, profile_edge_names, connected_edge_names
-from .sweep_revolve import (ORIENTATIONS,TRANSITIONS,GUIDE_MODES,AXES,create_sweep,create_revolve,axis_from_ref)
+from .sweep_revolve import (ORIENTATIONS,TRANSITIONS,GUIDE_MODES,AXES,create_sweep,create_revolve,axis_from_ref,sweep_sections)
 from . import SURFACE_COLOR,SURFACE_LINE_COLOR,icon_path
 from .selection_preview import ChainOverlay, flatten_refs
 
@@ -20,12 +20,15 @@ class SurfaceMotionPanel:
         self.overlay=ChainOverlay()
         self.chain=QtWidgets.QCheckBox("Chain Selection");self.chain.setChecked(chain_preference());layout.addWidget(self.chain)
         for name in self.refs:
-            box=QtWidgets.QGroupBox(name+(" (optional)" if name=="Guide" else ""))
+            box=QtWidgets.QGroupBox("Profiles" if kind=="Sweep" and name=="Profile" else name+(" (optional)" if name=="Guide" else ""))
             group=QtWidgets.QVBoxLayout(box);listing=QtWidgets.QListWidget();listing.setMaximumHeight(80)
             listing.itemSelectionChanged.connect(lambda n=name:self.set_target(n))
             group.addWidget(listing);self.lists[name]=listing
             row=QtWidgets.QHBoxLayout()
             add=QtWidgets.QPushButton("Use selected "+name.lower());add.clicked.connect(lambda _,n=name:self.pick(n));row.addWidget(add)
+            if kind=="Sweep" and name=="Profile":
+                remove=QtWidgets.QPushButton("Remove");remove.clicked.connect(self.remove_profiles);row.addWidget(remove)
+                listing.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
             clear=QtWidgets.QPushButton("Clear");clear.clicked.connect(lambda _,n=name:self.clear(n));row.addWidget(clear)
             group.addLayout(row);layout.addWidget(box)
         grid=QtWidgets.QFormLayout();layout.addLayout(grid)
@@ -46,7 +49,7 @@ class SurfaceMotionPanel:
             self.angle.valueChanged.connect(self.refresh);self.reverse.toggled.connect(self.refresh);self.symmetric.toggled.connect(self.angle_mode_changed)
             self.angle.blockSignals(True);self.angle.setMaximum(180. if obj.Symmetric else 360.);self.angle.blockSignals(False)
             self.angle.setToolTip("When symmetric, this is the angle on each side.")
-        hint=QtWidgets.QLabel("Select the profile, then the path and optional single guide. Place the profile at the path start." if kind=="Sweep" else "Rotate the profile about a standard axis, line edge, or datum axis. Creates surfaces, not caps.")
+        hint=QtWidgets.QLabel("Select one or more profile sections, then one connected path and optional guide. One section must be at the path start." if kind=="Sweep" else "Rotate the profile about a standard axis, line edge, or datum axis. Creates surfaces, not caps.")
         hint.setWordWrap(True);layout.addWidget(hint)
         self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.chain.toggled.connect(self.clear_hover)
@@ -71,7 +74,23 @@ class SurfaceMotionPanel:
         self.target=name
         refs=selected_profiles(self.doc,self.obj,self.chain.isChecked(),self.resolver)
         if not refs:self.status.setText("Select a connected "+name.lower()+".");return
-        self.refs[name]=refs;self.sync();self.refresh()
+        if self.kind=="Sweep" and name=="Profile":
+            self.append_profiles(refs)
+        else:self.refs[name]=refs;self.sync();self.refresh()
+
+    def append_profiles(self,refs):
+        for obj,names in refs:
+            existing=next((row for row in self.refs["Profile"] if row[0]==obj),None)
+            if existing is None:self.refs["Profile"].append((obj,list(names)))
+            elif not names:existing[1][:]=[]
+            elif existing[1]:existing[1].extend(n for n in names if n not in existing[1])
+        self.sync();self.refresh()
+
+    def remove_profiles(self):
+        self.target="Profile"
+        rows=sorted({self.lists["Profile"].row(item) for item in self.lists["Profile"].selectedItems()},reverse=True)
+        for row in rows:self.refs["Profile"].pop(row)
+        self.sync();self.refresh()
 
     def clear(self,name):
         self.target=name;self.refs[name]=[];self.sync();self.refresh()
@@ -107,7 +126,10 @@ class SurfaceMotionPanel:
         self.overlay.selected(flatten_refs([r for group in self.refs.values() for r in group]))
         self.doc.recompute()
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
-        self.status.setText("Preview ready — "+str(len(self.obj.Shape.Faces))+" face(s)." if self.valid else self.obj.StatusMessage)
+        if self.valid:
+            prefix="{} profile(s) — ".format(len(sweep_sections(self.refs["Profile"]))) if self.kind=="Sweep" else ""
+            self.status.setText("Preview ready — "+prefix+str(len(self.obj.Shape.Faces))+" face(s).")
+        else:self.status.setText(self.obj.StatusMessage)
 
     def setPreselection(self,docname,objname,subname,*_):
         self.overlay.hover_from(self,docname,objname,subname,self.resolver)
@@ -159,7 +181,7 @@ class MotionCommand:
     def __init__(self,kind):self.kind=kind
     def GetResources(self):
         return {"Pixmap":icon_path(self.kind.lower()+".svg"),"MenuText":self.kind,
-                "ToolTip":"Sweep a profile along a path" if self.kind=="Sweep" else "Revolve a profile around an axis"}
+                "ToolTip":"Sweep one or more profile sections along one path" if self.kind=="Sweep" else "Revolve a profile around an axis"}
     def IsActive(self):return App.ActiveDocument is not None and not Gui.Control.activeDialog()
     def Activated(self):
         doc=App.ActiveDocument
@@ -167,7 +189,10 @@ class MotionCommand:
         doc.openTransaction("Create Surface "+self.kind)
         try:
             refs=selected_profiles(doc,chain=chain_preference())
-            obj=create_sweep(doc,refs[:1],refs[1:2],refs[2:3]) if self.kind=="Sweep" else create_revolve(doc,refs)
+            # Multiple preselected sections belong to Profiles. Path and
+            # Guide are assigned explicitly in the task panel, so they
+            # cannot be mistaken for additional section sketches.
+            obj=create_sweep(doc,refs) if self.kind=="Sweep" else create_revolve(doc,refs)
             MotionViewProvider(obj.ViewObject,self.kind);Gui.Control.showDialog(SurfaceMotionPanel(obj,self.kind))
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith "+self.kind+": "+str(exc)+"\n")

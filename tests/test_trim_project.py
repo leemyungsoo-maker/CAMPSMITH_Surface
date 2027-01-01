@@ -101,15 +101,75 @@ class TrimProjectTests(unittest.TestCase):
         f=self.feat("Plate",Part.makePlane(10,10))
         sk=self.doc.addObject("Sketcher::SketchObject","Sketch")
         sk.addGeometry(Part.LineSegment(V(2,2,0),V(8,8,0)),False);sk.Placement.Base=V(0,0,5);self.doc.recompute()
-        with self.assertRaisesRegex(ValueError,"(miss|do not meet)"):project_runs([(sk,[])],[(f,[])])
-        run=project_runs([(sk,[])],[(f,[])],flip=True)[0]
+        run=project_runs([(sk,[])],[(f,[])])[0]
         self.assertAlmostEqual(run.Length,math.sqrt(72),places=6)
+        self.assertAlmostEqual(run.CenterOfMass.z,0.,places=6)
+        self.assertAlmostEqual(project_runs([(sk,[])],[(f,[])],flip=True)[0].Length,run.Length,places=6)
+        with self.assertRaisesRegex(ValueError,"(miss|do not meet)"):
+            project_runs([(sk,[])],[(f,[])],direction="Z")
         with self.assertRaisesRegex(ValueError,"sketch plane"):project_runs([(sk,[])],[(f,[])],direction="X")
         body=self.doc.addObject("PartDesign::Body","Body");self.doc.recompute()
         axis=next(o for o in body.Origin.OriginFeatures if o.Name.startswith("Z_Axis"))
         self.assertGreater(abs(_direction("Selected",(axis,[""]),[]).z),.999)
         run=project_runs([(sk,[])],[(f,[])],direction="Selected",direction_ref=(axis,[""]),both=True)[0]
         self.assertAlmostEqual(run.Length,math.sqrt(72),places=6)
+
+    def test_multi_sketch_and_independent_curves_auto_directions(self):
+        plate=self.feat("Plate",Part.makePlane(20,20))
+        a=self.doc.addObject("Sketcher::SketchObject","SketchA")
+        for x,y in ((4,4),(10,10)):
+            a.addGeometry(Part.Circle(V(x,y,0),V(0,0,1),1.5),False)
+        a.Placement.Base=V(0,0,5)
+        b=self.doc.addObject("Sketcher::SketchObject","SketchB")
+        b.addGeometry(Part.Circle(V(16,16,0),V(0,0,1),1),False)
+        b.Placement.Base=V(0,0,-5);self.doc.recompute()
+        refs=[(a,[]),(b,[])];targets=[(plate,[])]
+        runs=project_runs(refs,targets)
+        self.assertEqual(len(runs),3)
+        for w in runs:
+            self.assertTrue(w.isClosed());self.assertTrue(w.isValid())
+            self.assertAlmostEqual(w.CenterOfMass.z,0,places=6)
+        with self.assertRaisesRegex(ValueError,"SketchA"):
+            project_runs(refs,targets,direction="Z")
+        self.assertEqual(len(project_runs(refs,targets,direction="Z",both=True)),3)
+        o=create_projection(self.doc,refs,targets);self.doc.recompute()
+        self.assertEqual(o.StatusMessage,"OK");self.assertEqual(len(o.Shape.Wires),3)
+        o.KeepPoint=V(17,16,0);o.UseKeepPoint=True;self.doc.recompute()
+        self.assertEqual(len(o.Shape.Wires),1)
+        o.UseKeepPoint=False;self.doc.recompute()
+        self.assertEqual(len(o.Shape.Wires),3)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=os.path.join(tmp,"MultiProjection.FCStd");name=o.Name;self.doc.saveAs(path);A.closeDocument(self.doc.Name)
+            self.doc=A.openDocument(path);o=self.doc.getObject(name);o.touch();self.doc.recompute()
+            self.assertEqual(o.StatusMessage,"OK");self.assertEqual(len(o.Shape.Wires),3);self.assertEqual(len(o.Curves),2)
+
+    def test_auto_direction_priority_and_different_sketch_planes(self):
+        low=self.feat("Low",Part.makePlane(20,20));high=self.feat("High",Part.makePlane(20,20,V(0,0,10)))
+        a=self.doc.addObject("Sketcher::SketchObject","SketchA")
+        a.addGeometry(Part.LineSegment(V(3,3,0),V(7,7,0)),False)
+        a.Placement.Base=V(0,0,5)
+        self.doc.recompute()
+        refs=[(a,[])];targets=[(low,[]),(high,[])]
+        self.assertAlmostEqual(project_runs(refs,targets)[0].CenterOfMass.z,10,places=6)
+        self.assertAlmostEqual(project_runs(refs,targets,flip=True)[0].CenterOfMass.z,0,places=6)
+        self.assertEqual(len(project_runs(refs,targets,both=True)),2)
+        vertical=self.feat("Vertical",Part.makePlane(10,10,V(20,0,20),V(1,0,0),V(0,1,0)))
+        b=self.doc.addObject("Sketcher::SketchObject","SketchB")
+        b.addGeometry(Part.LineSegment(V(2,2,0),V(5,5,0)),False)
+        b.Placement=A.Placement(V(25,0,30),A.Rotation(V(0,1,0),90));self.doc.recompute()
+        runs=project_runs([(a,[]),(b,[])],[(low,[]),(vertical,[])])
+        self.assertEqual(len(runs),2)
+        self.assertAlmostEqual(runs[0].CenterOfMass.z,0,places=6)
+        self.assertAlmostEqual(runs[1].CenterOfMass.x,20,places=6)
+
+    def test_multi_independent_normal_to_faces(self):
+        plate=self.feat("Plate",Part.makePlane(20,20))
+        a=self.feat("A",Part.makeLine(V(2,2,4),V(6,2,5)))
+        b=self.feat("B",Part.makeLine(V(10,10,3),V(15,10,1)))
+        runs=project_runs([(a,[]),(b,[])],[(plate,[])],mode="Normal to Faces")
+        self.assertEqual(len(runs),2)
+        self.assertAlmostEqual(sum(w.Length for w in runs),9,places=6)
+        self.assertTrue(all(abs(w.CenterOfMass.z)<1e-6 for w in runs))
 
     def test_normal_projection_across_convex_shared_edge(self):
         a=Part.Face(Part.makePolygon([V(-10,0,0),V(0,0,0),V(0,10,0),V(-10,10,0),V(-10,0,0)]))

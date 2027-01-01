@@ -32,46 +32,111 @@ def checked_surface(shape):
     return shape
 
 
+def sweep_sections(refs):
+    """Gather one or more independent connected section wires."""
+    if not refs:raise ValueError("Select at least one profile.")
+    edges=[]
+    for obj,names in refs:
+        if not obj:raise ValueError("A source profile was deleted.")
+        for name in names or [""]:
+            shape=_world_shape(obj,name)
+            if shape.Faces or not shape.Edges:raise ValueError("Select profile curves or edges, not faces.")
+            for e in shape.Edges:
+                if not any(e.isSame(f) for f in edges):edges.append(e)
+    groups=Part.sortEdges(edges);wires=[]
+    for group in groups:
+        ends=[e.valueAt(u) for e in group for u in (e.FirstParameter,e.LastParameter)]
+        if any(sum((p-q).Length<1e-6 for q in ends)>2 for p in ends):
+            raise ValueError("Profile edges form a branched section.")
+        w=Part.Wire(group)
+        if not w.isValid() or len(w.Edges)!=len(group):raise ValueError("Invalid connected section.")
+        wires.append(w)
+    if not wires or sum(len(w.Edges) for w in wires)!=len(edges):raise ValueError("Could not retain all profile edges.")
+    return wires
+
+
+def _station(section,spine):
+    """Find a unique intersection of the spine with a section's plane."""
+    tol=1e-4
+    plane=section.findPlane()
+    if plane is not None:
+        n=unit(plane.Axis);c=spine.BoundBox.Center
+        c=c-n*((c-plane.Position).dot(n))
+        x=unit(n.cross(V(0,0,1) if abs(n.z)<.9 else V(0,1,0)));y=n.cross(x)
+        r=max(1.,spine.BoundBox.DiagonalLength)*2
+        cutter=Part.makePlane(2*r,2*r,c-x*r-y*r,n,x)
+        hit=spine.section(cutter)
+        if hit.Edges:raise ValueError("A path segment lies in a profile plane; the section station is ambiguous.")
+        points=[v.Point for v in hit.Vertexes]
+        points.extend(v.Point for v in spine.OrderedVertexes
+                      if abs((v.Point-plane.Position).dot(n))<=tol)
+    else:
+        hit=spine.section(section)
+        if hit.Edges:raise ValueError("A nonplanar profile overlaps the path.")
+        points=[v.Point for v in hit.Vertexes]
+        points.extend(v.Point for v in spine.OrderedVertexes if distance(v.Point,section)<=tol)
+    unique=[]
+    for q in points:
+        if not any((p-q).Length<=tol for p in unique):unique.append(q)
+    if len(unique)!=1:raise ValueError("Each profile must meet the path at exactly one station (check its plane and path).")
+    return unique[0]
+
+
 def make_sweep(profile,path,orientation=ORIENTATIONS[0],transition=TRANSITIONS[0],
                correction=False,guide=None,guide_mode=GUIDE_MODES[0]):
-    return _make_sweep_wires(single_wire(profile),single_wire(path),orientation,transition,correction,
+    return _make_sweep_wires(sweep_sections(profile),single_wire(path),orientation,transition,correction,
                              single_wire(guide) if guide else None,guide_mode)
 
 
-def _make_sweep_wires(section,spine,orientation,transition,correction,rail,guide_mode):
-    if section.isNull() or spine.Length<1e-7:raise ValueError("Empty section or path.")
+def _make_sweep_wires(sections,spine,orientation,transition,correction,rail,guide_mode):
+    if not sections or any(s.isNull() for s in sections) or spine.Length<1e-7:raise ValueError("Empty section or path.")
     if orientation not in ORIENTATIONS or transition not in TRANSITIONS:raise ValueError("Invalid sweep options.")
-    # The profile must be placed at the path start: do not silently translate
-    # the user's sketch. For closed planar sections the path may be inside it.
     start=spine.OrderedVertexes[0].Point
-    plane=section.findPlane()
-    if plane is not None:
-        if abs((start-plane.Position).dot(unit(plane.Axis)))>1e-4:
-            raise ValueError("Place the section on the start plane of the path (reverse the path if needed).")
-    elif distance(start,section)>1e-4:raise ValueError("A nonplanar section must touch the start of the path.")
+    if len(sections)==1:
+        # Preserve the original single-profile start rule, including closed
+        # paths and cases where the path lies inside a closed section.
+        section=sections[0];plane=section.findPlane()
+        if plane is not None:
+            if abs((start-plane.Position).dot(unit(plane.Axis)))>1e-4:
+                raise ValueError("Place the section on the start plane of the path (reverse the path if needed).")
+        elif distance(start,section)>1e-4:raise ValueError("A nonplanar section must touch the start of the path.")
+        start_section=section
+    else:
+        if len({s.isClosed() for s in sections})!=1:
+            raise ValueError("All variable sweep profiles must be open or all closed.")
+        stations=[_station(section,spine) for section in sections]
+        if any((p-q).Length<=1e-4 for i,p in enumerate(stations) for q in stations[:i]):
+            raise ValueError("Variable sweep profiles must occupy different path stations.")
+        first=[i for i,p in enumerate(stations) if (p-start).Length<=1e-4]
+        if len(first)!=1:
+            raise ValueError("One profile must be placed at the start of the path (or reverse the path).")
+        start_section=sections[first[0]]
     if rail and guide_mode not in GUIDE_MODES:raise ValueError("Invalid guide mode.")
-    if rail and guide_mode=="Contact on border" and distance(rail.OrderedVertexes[0].Point,section)>1e-4:
+    if rail and guide_mode=="Contact on border" and distance(rail.OrderedVertexes[0].Point,start_section)>1e-4:
         raise ValueError("A contact guide must meet the start section boundary.")
-    # Parallel straight rails are a pure translation. Use an exact
-    # extrusion instead of a fragile auxiliary-spine approximation.
+    # Parallel straight rails keep one constant auxiliary direction.
+    parallel=False
     if rail and not correction and all(len(w.Edges)==1 and isinstance(w.Edges[0].Curve,Part.Line) for w in (spine,rail)):
         delta=spine.OrderedVertexes[-1].Point-start
         rail_delta=rail.OrderedVertexes[-1].Point-rail.OrderedVertexes[0].Point
-        if (delta-rail_delta).Length<1e-7:
-            return checked_surface(section.extrude(delta))
+        parallel=(delta-rail_delta).Length<1e-7
+        if parallel and len(sections)==1:return checked_surface(start_section.extrude(delta))
     builder=Part.BRepOffsetAPI.MakePipeShell(spine)
     builder.setFrenetMode(orientation=="Frenet")
     builder.setTransitionMode(TRANSITIONS.index(transition))
-    if rail:
+    if rail and not parallel:
         builder.setAuxiliarySpine(rail,True,2 if guide_mode=="Contact on border" else 0)
-    builder.add(section,False,bool(correction))
-    if not builder.isReady():raise ValueError("Sweep profile and path are not ready.")
+    # OCCT locates and orders the individual wire sections by the spine.
+    # WithContact=False: never translate an input profile onto the path.
+    for section in sections:builder.add(section,False,bool(correction))
+    if not builder.isReady():raise ValueError("Sweep profiles and path are not ready.")
     builder.build()
     result=checked_surface(builder.shape())
     if not correction:
-        for edge in section.Edges:
-            for p in edge.discretize(17):
-                if distance(p,result)>1e-4:raise ValueError("Sweep does not preserve the starting profile.")
+        for i,section in enumerate(sections,1):
+            for edge in section.Edges:
+                for p in edge.discretize(33):
+                    if distance(p,result)>1e-4:raise ValueError("Sweep does not preserve profile {} within 0.0001 mm.".format(i))
     if rail and guide_mode=="Contact on border":
         for edge in rail.Edges:
             for p in edge.discretize(33):
@@ -143,7 +208,7 @@ class SurfaceSweep:
 def _sweep_reversed(obj,spine):
     rail=single_wire(obj.Guide) if obj.Guide else None
     if rail:rail.reverse()
-    return _make_sweep_wires(single_wire(obj.Profile),spine,str(obj.Orientation),str(obj.Transition),obj.CorrectSection,
+    return _make_sweep_wires(sweep_sections(obj.Profile),spine,str(obj.Orientation),str(obj.Transition),obj.CorrectSection,
                              rail,str(obj.GuideMode))
 
 

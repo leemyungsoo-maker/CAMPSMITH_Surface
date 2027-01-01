@@ -21,6 +21,10 @@ TRIM_TOOLS=("Surface / Datum","XY","XZ","YZ","Sketch curves","Curves on surface"
 PROJECTIONS=("Along Direction","Normal to Faces")
 
 
+class ProjectionMiss(ValueError):
+    """No intersection in the requested direction; only this permits auto-flip."""
+
+
 def _compound(parts):
     return parts[0] if len(parts)==1 else Part.Compound(parts)
 
@@ -164,7 +168,7 @@ def _sweep_walls(edges,faces,direction,both_sides,extend=False):
     margin=max(1.,cb.DiagonalLength,fb.DiagonalLength)*.2+1
     lo=min(0.,min(fvals)-max(cvals)-margin) if both_sides else 0.
     hi=max(0.,max(fvals)-min(cvals)+margin)
-    if hi-lo<=TOL:raise ValueError("Curves miss the faces in this direction. Try Flip or Both Sides.")
+    if hi-lo<=TOL:raise ProjectionMiss("Curves miss the faces in this direction. Try Flip or Both Sides.")
     # Extend open sketch ends along their tangents for Trim only.
     tools=[]
     for w in _wires(edges):
@@ -351,15 +355,8 @@ def _normal_edges(edges,faces):
     return wires
 
 
-def project_runs(curves,targets,mode="Along Direction",direction="Automatic",direction_ref=None,both=False,flip=False):
-    edges=_curve_edges(curves);faces=face_shapes(targets)
-    if len(_wires(edges))!=1:raise ValueError("Select one connected curve chain.")
-    if mode=="Normal to Faces":return _normal_edges(edges,faces)
-    d=_direction(direction,direction_ref,curves)
-    sketch=curves[0][0]
-    if sketch.TypeId.startswith("Sketcher::") and abs(d.dot(_placement(sketch).Rotation.multVec(V(0,0,1))))<1e-8:
-        raise ValueError("The projection direction lies in the sketch plane.")
-    if flip and not both:d=-d
+def _directional_chain(edges,faces,d,both):
+    """Project one connected input chain, retaining all of its valid runs."""
     walls=_sweep_walls(edges,faces,d,both)
     # The MitCad directional method is a swept sheet followed by a section
     # against bounded target faces, not the stock projection command.
@@ -392,7 +389,9 @@ def project_runs(curves,targets,mode="Along Direction",direction="Automatic",dir
                         accurate.extend(clipped.Edges)
             except Exception:continue
     runs=_wires(accurate)
-    if not runs:raise ValueError("Curves miss the faces or projection failed. Try Flip or Both Sides.")
+    if not runs:
+        if reference:raise ValueError("Projection retry could not recover the section geometry.")
+        raise ProjectionMiss("Curves miss the faces or projection failed. Try Flip or Both Sides.")
     if any(distance(p,target)>ON_TOL or distance(p,swept)>ON_TOL
            for w in runs for e in w.Edges for p in e.discretize(101)):
         raise ValueError("Projected curve failed the face/direction tolerance check.")
@@ -403,6 +402,56 @@ def project_runs(curves,targets,mode="Along Direction",direction="Automatic",dir
             if any(distance(p,combined)>tolerance for p in e.discretize(41)):
                 raise ValueError("Projection retry did not recover every section run.")
     return runs
+
+
+def project_runs(curves,targets,mode="Along Direction",direction="Automatic",direction_ref=None,both=False,flip=False):
+    """Project each independent input chain; never silently omit a missed chain.
+
+    Automatic uses each sketch's own normal, trying its reverse only after a
+    miss. An explicit Flip keeps its legacy meaning (reverse the sketch
+    normal without guessing); explicit axes and reference directions do not
+    auto-flip. Normal to Faces remains nearest-point projection.
+    """
+    if not curves:raise ValueError("Select curves.")
+    faces=face_shapes(targets)
+    automatic=mode=="Along Direction" and direction=="Automatic"
+    if automatic:
+        # Keep separate sketch placements, even when their edges touch.
+        sources=[([ref],_direction("Automatic",None,[ref])) for ref in curves]
+    else:
+        d=None if mode=="Normal to Faces" else _direction(direction,direction_ref,curves)
+        if d is not None:
+            for obj,_ in curves:
+                if obj.TypeId.startswith("Sketcher::") and abs(d.dot(_placement(obj).Rotation.multVec(V(0,0,1))))<1e-8:
+                    raise ValueError("The projection direction lies in the sketch plane: "+obj.Label)
+        # Preserve the existing cross-object connected-chain behavior. If
+        # different source objects meet in a branch, treat them independently.
+        try:
+            _wires(_curve_edges(curves))
+            sources=[(curves,d)]
+        except ValueError:
+            if len(curves)==1:raise
+            sources=[([ref],d) for ref in curves]
+    out=[]
+    for refs,d in sources:
+        labels=", ".join(o.Label for o,_ in refs)
+        for i,wire in enumerate(_wires(_curve_edges(refs)),1):
+            try:
+                edges=wire.Edges
+                if mode=="Normal to Faces":
+                    runs=_normal_edges(edges,faces)
+                else:
+                    axis=-d if flip and not both else d
+                    try:runs=_directional_chain(edges,faces,axis,both)
+                    except ProjectionMiss:
+                        if not automatic or flip or both:raise
+                        runs=_directional_chain(edges,faces,-axis,False)
+                if not runs:raise ValueError("No projected curve.")
+                out.extend(runs)
+            except ValueError as exc:
+                raise ValueError("{} (chain {}): {}".format(labels,i,exc)) from exc
+    if not out:raise ValueError("No projected curves.")
+    return out
 
 
 def _nearest_index(parts,p):

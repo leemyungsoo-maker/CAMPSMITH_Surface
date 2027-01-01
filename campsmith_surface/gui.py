@@ -671,6 +671,8 @@ def register_commands():
 
     from .stitch_gui import StitchCommand
     Gui.addCommand("CampsmithSurface_Stitch", StitchCommand())
+    from .unstitch_gui import UnstitchCommand
+    Gui.addCommand("CampsmithSurface_Unstitch", UnstitchCommand())
 
     from .extrude_gui import ExtrudeCommand
     Gui.addCommand("CampsmithSurface_Extrude", ExtrudeCommand())
@@ -681,6 +683,13 @@ def register_commands():
     from .edit_gui import EditCommand
     Gui.addCommand("CampsmithSurface_Mirror", EditCommand("Mirror"))
     Gui.addCommand("CampsmithSurface_Fillet", EditCommand("Fillet"))
+
+    from .reflection_view_gui import DisplayModeCommand
+    for name,mode in (("StandardView","Standard View"),("ReflectionView","Reflection View"),("ZebraView","Zebra View")):
+        Gui.addCommand("CampsmithSurface_"+name, DisplayModeCommand(mode))
+
+    from .geometry_check_gui import GeometryCheckCommand
+    Gui.addCommand("CampsmithSurface_GeometryCheck", GeometryCheckCommand())
 
     from .sweep_revolve_gui import MotionCommand
     Gui.addCommand("CampsmithSurface_Sweep", MotionCommand("Sweep"))

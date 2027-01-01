@@ -2,7 +2,9 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.12.0 — Internal Curves chain picking with live preview, multiple crossing tangent-connected full-chord profiles on circular or elliptic G0 rims, four-sided guided patches, Two-Rail Loft, Trim Surface and 3D Projected Curve. Retains the previous guided region solver, one-click G0/G1 controls, numbered boundaries and native Part Offset and Thickness.
+Version 0.13.0 — directional extrusion of planar and nonplanar curves and surface edges, including trimmed/projected free boundaries; multiple independent projection curves and sketches, automatic sketch-normal direction fallback, and explicitly armed projection selection with separate curve/surface UI groups, a kept-regions-only Trim Surface preview, Unstitch for independently editable source-linked regions or faces, variable-section Surface Sweep, automatic-radius Full Round Fillet, Geometry Check & Copy, and Reflection / Zebra View.
+
+Previous 0.12.0 — Internal Curves chain picking with live preview, multiple crossing tangent-connected full-chord profiles on circular or elliptic G0 rims, four-sided guided patches, Two-Rail Loft, Trim Surface and 3D Projected Curve. Retains the previous guided region solver, one-click G0/G1 controls, numbered boundaries and native Part Offset and Thickness.
 
 ## Install
 
@@ -189,10 +191,11 @@ cutting tool. It does not invoke the stock FreeCAD trim command.
 3. Enable **Extend trimming tool** (default) to extend planar and supported
    analytic cylindrical/conical/spherical cutting faces, or lengthen open
    curves toward the source boundaries.
-4. Click the desired regions on the preview or tick them in the region
-   list (blue = retained, grey = removed). More than one region can be
-   kept. Click again to toggle. OK creates only the kept surface regions;
-   the source geometry remains parametric and is hidden by default.
+4. Click a desired region on the preview or tick it in the region list.
+   Once any region is selected, only kept regions are visible in the
+   preview. Tick hidden regions in the list to add them back; click Clear
+   keep selection to show all candidates again. OK creates only the kept
+   surface regions; the source remains parametric and hidden by default.
 
 The cutter is not included in the result. Region selection is saved as
 points in the source's local coordinates. A tool that does not separate
@@ -207,19 +210,30 @@ parameter domain, but complex extensions can still fail.
 A standalone, editable 3D curve feature in **Campsmith Create Curve**,
 not a projection into an existing sketch.
 
-- **Curves**: select a connected sketch chain or standalone curve feature
-  (including Blend Curve). Chain Selection is enabled by default and
-  previews the entire connected chain.
+- **Curves**: select one or more sketches, independent open or closed
+  chains or standalone curve features (including Blend Curve).
+  Chain Selection expands and previews the connected chain while picking.
 - **Faces / bodies**: select one or more actual target faces or objects.
+- Both input groups start idle. Click **Use selected curves** or
+  **Use selected faces** in either order. Existing valid preselection is
+  added immediately; otherwise the button displays **Selecting...**.
+  A normal click adds the geometry and returns the button to its original
+  label. Ctrl-click continues picking; click the active button again
+  to finish. Previously registered references are retained until Clear.
+  Clicking unrelated geometry while idle does not register it.
 - **Along Direction** (default): sweeps the source curve into a sheet and
   sections it against the bounded target faces. If OCCT section edges miss
   the tolerance, a kernel parallel-projection retry is checked against both
-  the original swept sheet and target faces. Automatic uses the sketch
-  normal; standalone curve features need a direction. Choose X/Y/Z or
+  the original swept sheet and target faces. Automatic uses each sketch's
+  normal, trying the reverse only when a chain misses the targets. If both
+  directions intersect, the normal direction takes priority. Standalone
+  curve features need a direction. Choose X/Y/Z or
   select a straight edge, origin/Datum axis, planar face or Datum plane.
 - **Both Sides** (default off): project in both directions. **Flip**
-  reverses the one-sided direction. Multiple separate runs are retained
-  unless a run is clicked as a Keep Point.
+  reverses the one-sided direction (in Automatic, explicitly use the
+  reverse sketch normal without another automatic retry). Multiple
+  separate runs are retained unless a run is clicked as a Keep Point.
+  A missed input chain reports an error instead of silently omitting it.
 - **Normal to Faces**: uses nearest points of the bounded faces rather
   than a parallel projection direction. Planar polygon/straight-line
   cases use exact piecewise-linear nearest-point regions, including
@@ -252,7 +266,7 @@ application. Can join edges on the same or different source objects and
 3D edges on different planes. Select specific edges, or a single-edge
 curve feature. An output Blend Curve can be used as a curve profile by Loft.
 
-Loft focuses on section profiles; guide rails belong to Surface Sweep.
+Loft interpolates between section profiles (with an optional two-rail mode). Sweep follows a single path with one or more section profiles and an optional auxiliary guide.
 
 ## Patch
 
@@ -311,10 +325,30 @@ This does not add objects or alter the loft. A failure or detailed BOP error
 is reported, not silently treated as a pass. It requires exactly two closed
 end loops and is manually triggered to avoid expensive tests on every edit.
 
+## Unstitch
+
+Select a compound, shell or solid, then click **Unstitch** beside Stitch.
+
+- **By Region**: separate a surface compound into its constituent faces or
+  shells, preserving the individual trimmed regions. Nested compounds are
+  traversed; compounds containing solid or non-surface parts require
+  **By Face** instead.
+- **By Face**: extract every individual trimmed face from a surface compound,
+  shell or solid. A single-face object has nothing to separate.
+- Each output is a separate, editable Part feature linked to the original
+  object. **Hide source after OK** is on by default. The original remains
+  available, and the separate results can be selected, moved independently
+  or stitched again. Standard Placement edits are retained as the source
+  recomputes or changes its location.
+- Outputs are indexed by the source's region or face order. If the count
+  changes, a new Unstitch is required; if topology reorders but the count
+  stays the same, verify the extracted regions after editing.
+
+
 ## Extrude
 
-Select a planar sketch, standalone planar wire, or connected edges of an
-existing surface, then click **Extrude**. Chain Selection expands only
+Select a sketch, standalone wire, or connected edges of an existing
+surface, then click **Extrude**. In **Normal** mode Chain Selection expands only
 connected edges on the picked profile plane (and only free boundary edges
 of a surface). An open curved end of a surface selects that planar end,
 not its longitudinal edges or the opposite end. Closed planar slot loops
@@ -324,6 +358,16 @@ guessing a plane. Set the axial **Length** and optional
 **Reverse direction**. The sketch normal supplies the starting direction;
 for other planar wires a deterministic plane normal is used. A lone straight
 surface edge needs a unique planar adjacent face to determine a plane.
+
+- **Direction**: Normal (default) retains the original planar behavior.
+  X, Y and Z use world axes; Selected uses a straight edge, axis, planar
+  face or datum plane. Click Pick direction, then select the support.
+  Explicit directions allow nonplanar profiles and expand the connected
+  free boundary chain when Chain Selection is enabled. Reverse direction
+  flips the vector. Taper and Start fillet are disabled in these modes;
+  directional extrusion preserves the original curve and its translated
+  end without enforcing G1 against adjacent source surfaces. Use Patch
+  or Boundary Surface for an independently constructed nonplanar cap.
 
 - **Taper angle**: zero is a straight normal extrusion. Positive expands
   a closed section, negative shrinks it. For an open curve the positive
@@ -445,15 +489,24 @@ are not supported. Existing saved Boundary Surface G1 properties are retained.
 
 ## Sweep and Revolve
 
-**Surface Sweep:** choose a profile, a connected path and, optionally, one
-guide rail. Place the profile at the path start. The profile can be a sketch
-or surface-edge wire, open or closed. Minimum twist / Frenet orientation,
-corner transition, section alignment and reverse-path controls are available.
-The guide may control orientation, or contact the surface boundary; guide
-contact is checked to 0.0001 mm. Parallel straight rails use an exact
-translation. General guide geometry is subject to the native pipe-shell
-solver. Multiple rails, guide surfaces, taper and twist are not supported
-in this initial implementation.
+**Surface Sweep:** select one or more profile sections, one connected
+path and, optionally, a guide rail. Preselected curves are assigned to
+Profiles; assign Path and Guide explicitly in the task. The Profiles
+button appends selected sections, and Remove removes selected source rows.
+A single profile must be at the path start. Multiple profiles must each
+have a unique, distinct path station, with one at the start; all must be
+open or all closed. The native pipe-shell builder orders them along the
+path, independent of the profile selection order. If no profile is placed
+at the end, the native solver extends the last section to the path end.
+Unless section alignment is enabled, every input profile is checked
+against the output to 0.0001 mm.
+
+Minimum twist / Frenet orientation, corner transition, section alignment
+and reverse-path controls are retained. The guide may control orientation
+or contact the surface boundary; guide contact is checked to 0.0001 mm.
+Parallel straight rails use an exact translation shortcut only for a
+single profile. General guide geometry is subject to the native pipe-shell
+solver. Multiple auxiliary rails, guide surfaces, taper and twist are not supported.
 
 **Surface Revolve:** rotate a profile around X/Y/Z, a selected straight edge
 or a datum axis. Set an angle up to 360°, reverse direction, or use a
@@ -480,11 +533,76 @@ on XY/XZ/YZ, a selected planar face, or a datum plane, and supports normal offse
 is retained at the same tree level; it is not claimed as a child. The mirror
 remains linked to the source.
 
-**Fillet** rounds shared edges of one existing solid or open surface shell
-using FreeCAD's native fillet operation. Select the edges, set the radius,
-and inspect the live preview. The source can be hidden on acceptance. General
-full-round (three-face) and pointed-vertex fillets are not implemented in
-this release; native failures are reported without modifying the source.
+**Fillet** rounds shared edges of one existing solid or stitched open surface
+shell. In **Constant Radius** mode, select edges, set the radius, and inspect the
+live preview. In **Full Round** mode, Ctrl-select the two opposite edges of the
+middle face (one source, three distinct adjoining faces) and click Use selected
+edges. The radius is calculated automatically from tangent-circle sections and
+displayed read-only. The entire middle face must disappear, with sampled G1
+tangency to both adjacent faces. The result can have more than one tangent
+rounding face (for example, the two toroidal sections at a round tube lip).
+If the native simultaneous fillet fails precisely at the full radius, the
+solver tries the two individual exact-radius fillets and combines them. It
+never reduces the radius to leave a narrow flat strip. Use Show source for
+selection to change selected edges after a successful preview. The source can
+be hidden on acceptance and is retained as a linked feature.
+
+Initial Full Round support is for a single pair of opposite edges with a
+constant radius along them. Narrowing/twisting faces and unsupported complex
+topology are rejected; segmented opposite edge chains, variable-radius and
+pointed-vertex fillets are not implemented. Native failures are reported
+without modifying source geometry. See THIRD_PARTY_NOTICES.md for the MitCad
+tangent-circle sizing reference.
+
+## Geometry Check & Copy
+
+Select the final solid or a surface object, then run **Geometry Check & Copy**
+from Edit Surface. The native BRep validity and detailed BOPCheck analyses
+are run on a deep geometry copy, without repairing or modifying the source.
+The result reports the face/solid counts, free and non-manifold edges, and
+the solid volume. For surfaces, shared-edge tangency is sampled at three
+positions (G1 within 0.5°, tangent breaks, or unchecked); sharp G0 junctions
+and intentional open boundaries are reported, not treated as errors.
+This is a geometry/topology diagnostic, not a guarantee of global G1 or
+future Thickness/Fillet success.
+
+For a valid single solid, the command creates a top-level plain
+`Part::Feature` named after the source with the suffix **(Checked Copy)**.
+The solid has its own deep-copied BRep in document/world coordinates, no
+source links, no FeaturePython proxy, and no modelling dependencies. The
+source is hidden, not removed, and the new copy selected. Users can delete
+or organize the previous history themselves; the independent solid is
+unaffected and can be saved or used as the input to further Part operations.
+Undo reverts the copy and visibility change. For valid surface-only or
+multi-solid objects, the command reports the geometry without creating a
+solid copy. A failed validity/BOP check never creates a copy.
+
+## Reflection View and Zebra View
+
+The **Campsmith View** toolbar provides Standard View, Reflection View and
+Zebra View. They affect visible native shaded faces of surfaces and solids
+in the active document (Flat Lines or Shaded display mode); curves, sketches
+and native face/edge picking geometry are retained. Click the active
+environment button again, or Standard View, to restore ordinary shading.
+Switching documents or leaving the workbench restores standard shading.
+Newly created/recomputed visible faces are detected while the mode is active.
+
+Reflection View uses an original, bundled 512×512 neutral silver/charcoal
+studio sphere map with broad softbox and strip-light reflections. Zebra View
+uses an original 512×512 high-contrast angled stripe sphere map. Both maps
+are generated by `tools/generate_view_maps.py` and no external HDRI or photo,
+renderer or texture download is needed. The native Coin3D environment
+coordinates follow the view and surface normals in real time. The maps are
+decoded into a native Coin texture even on distributions without simage.
+The effect is transient scene-graph state: no feature, shape, material
+property or model geometry is added or edited. Wireframe/Points modes
+continue to show their native display.
+
+Use reflected highlights and zebra bands to look for bulges, ripples and
+tangent breaks across patches; the result depends on display tessellation
+(FreeCAD Deviation / Angular Deflection), and is a qualitative inspection,
+not proof of G1/G2. Standard View is always available for normal selection
+feedback and material colors.
 
 ## Offset Surface and Thickness
 
@@ -513,7 +631,7 @@ continuity values and algorithms; opening a legacy feature for editing
 requires explicitly choosing a supported G0/G1 setting before rebuilding
 through the panel. No silent continuity downgrade is performed.
 
-Toolbars are separated into Create Curve, Create Surface, and Edit Surface.
+Toolbars are separated into Create Curve, Create Surface, Edit Surface, and View.
 
 ## Testing
 
@@ -671,3 +789,40 @@ and detailed BOP checks. The unchanged Stitch default can be sensitive
 to native sewing; use the measured actual BRep tolerance and verify the
 result. Models, private files, and test-produced geometry are not included
 in the repository. Actual Windows FreeCAD 26.3 still needs validation.
+
+### 0.13.0 Full Round validation
+
+Linux FreeCAD 1.0.0 / OCCT 7.8.1 tests cover a 4 mm rectangular wall
+(R2), concentric cylindrical tube lip (R2), open planar and tube-lip shells, concave slot,
+inclined and transformed planar sides, rejection of incompatible
+edge pairs and varying widths, and parametric save/reload (including legacy Fillet features). The box
+and tube intentionally exercise the exact-limit case where the native
+two-edge operation fails; the reconstructed result passes detailed
+BOP checks and has no remaining middle face. Offscreen Qt task-panel
+tests cover mode switching, computed radius display, reselecting source
+edges and accepting the feature; actual Windows FreeCAD 26.3 rendering
+and interaction remain to be verified.
+
+### 0.13.0 Geometry Check & Copy validation
+
+Linux FreeCAD 1.0.0 tests verify BRep/BOPCheck rejection of a
+self-intersecting face, free-edge and sampled G1/tangent-break reporting
+on sewn surfaces, selection of a true solid from a single-solid compound,
+inspection-only multi-solid results, and refusal of mixed/curve inputs.
+The copied solid remains valid, unchanged and dependency-free after source
+parameter changes, deletion of the complete source feature history, and
+save/reload. Nested-container placement is preserved in world coordinates.
+Offscreen Qt GUI tests verify selection of the new solid, hiding the source,
+Undo, surface inspection and empty-selection feedback. Actual Windows
+FreeCAD 26.3 interaction and rendering remain to be tested.
+
+### 0.13.0 Reflection and Zebra validation
+
+Native Coin3D texturing was verified on the FreeCAD BRep sphere face set
+using Mesa software OpenGL (EGL pbuffer), with actual rendered silver
+studio highlights and high-contrast zebra stripes. Offscreen GUI tests verify
+native ray picking, unchanged original feature geometry/display properties,
+switching and restoring modes, visibility changes, recomputing, creating
+and deleting features, and closing the document. No model or test render
+is included in the repository. The actual on-screen selection highlight and
+performance in Windows FreeCAD 26.3 still require real-device validation.

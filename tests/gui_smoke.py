@@ -139,7 +139,18 @@ try:
  p.cleanup()
 finally:params.SetBool("ChainSelection",original)
 assert root.getNumChildren()==0
-s=create_sweep(doc,[(circle,[])],[(path,[])]);p=SurfaceMotionPanel(s,"Sweep");assert p.valid;p.cleanup()
+s=create_sweep(doc,[(circle,[])],[(path,[])]);p=SurfaceMotionPanel(s,"Sweep");assert p.valid
+mid=feat("SweepMid",Part.makeCircle(7,V(0,0,5)))
+end=feat("SweepEnd",Part.makeCircle(3,V(0,0,10)))
+gui.Selection.getSelectionEx=lambda:[types.SimpleNamespace(Object=mid,SubElementNames=["Edge1"])]
+p.pick("Profile");assert p.valid and len(p.refs["Profile"])==2,p.status.text()
+gui.Selection.getSelectionEx=lambda:[types.SimpleNamespace(Object=end,SubElementNames=["Edge1"])]
+p.pick("Profile");assert p.valid and len(p.refs["Profile"])==3,p.status.text()
+assert "3 profile(s)" in p.status.text()
+p.lists["Profile"].setCurrentRow(1);p.remove_profiles()
+assert p.valid and len(p.refs["Profile"])==2
+gui.Selection.getSelectionEx=lambda:[]
+p.cleanup();assert root.getNumChildren()==0
 line=feat("Line",Part.makeLine(V(5,0,0),V(5,0,10)));r=create_revolve(doc,[(line,[])]);p=SurfaceMotionPanel(r,"Revolve");assert p.valid;p.cleanup()
 print("UI smoke passed, scene nodes cleaned up")
 from campsmith_surface.offset_thickness import create_wall
@@ -201,14 +212,23 @@ from campsmith_surface.trim_project_gui import TrimPanel,ProjectionPanel
 tf=feat("TrimPlate",Part.makePlane(10,10))
 tr=create_trim(doc,tf);tr.ToolType="YZ";tr.Offset=4
 p=TrimPanel(tr)
+assert p.source_box.title()=="Surface to trim" and p.trim_box.title()=="Trimming plane"
 assert len(p.parts)==2 and not p.valid,p.status.text()
+assert abs(tr.Shape.Area-100)<1e-6 and len(tr.Shape.Faces)==2
 p.pick_region_point(V(1,5,0));assert p.valid and len(tr.KeepPoints)==1
-p.pick_region_point(V(9,5,0));assert len(tr.KeepPoints)==2
-p.pick_region_point(V(1,5,0));assert len(tr.KeepPoints)==1
-p.clear_keep();assert not p.valid
+assert abs(tr.Shape.Area-40)<1e-6 and len(tr.Shape.Faces)==1
+# Other region is no longer in the visible preview, but remains in the list.
 from campsmith_surface.gui import QtCore
+assert p.region_list.count()==2
+other=next(i for i in range(p.region_list.count()) if i not in p.kept)
+p.region_list.item(other).setCheckState(QtCore.Qt.Checked)
+assert len(tr.KeepPoints)==2 and abs(tr.Shape.Area-100)<1e-6
+p.pick_region_point(V(1,5,0));assert len(tr.KeepPoints)==1
+assert abs(tr.Shape.Area-60)<1e-6 and len(tr.Shape.Faces)==1
+p.clear_keep();assert not p.valid and abs(tr.Shape.Area-100)<1e-6
 p.region_list.item(0).setCheckState(QtCore.Qt.Checked)
 assert p.valid,p.status.text()
+assert len(tr.Shape.Faces)==1
 tr.touch();doc.recompute();assert tr.StatusMessage=="OK",tr.StatusMessage
 p.cleanup();assert root.getNumChildren()==0
 f=feat("ProjectionCylinder",Part.makeCylinder(5,20).Faces[0])
@@ -219,6 +239,78 @@ p.both.setChecked(True);assert p.valid and len(pr.Shape.Wires)==2
 p.addSelection(doc.Name,pr.Name,"Edge1",V(-5,0,10));assert p.valid and len(pr.Shape.Wires)==1
 p.clear_keep();assert len(pr.Shape.Wires)==2
 p.setPreselection(doc.Name,c.Name,"Edge1")
+assert p.overlay.h.getNumChildren()==0
+p.curves_button.click();assert p.pick_role=="curves"
+p.setPreselection(doc.Name,c.Name,"Edge1")
 assert p.overlay.h.getNumChildren()==1
+p.curves_button.click();assert p.pick_role is None
+p.cleanup();assert root.getNumChildren()==0
+# New dialogs are idle, target-first works, Ctrl keeps the pick active,
+# preselection registers immediately and repeated picks append.
+q=create_projection(doc);q.Direction="Z"
+plate=feat("ProjectionPlate",Part.makePlane(20,20,V(0,0,10)))
+c1=feat("FirstLine",Part.makeLine(V(1,1,0),V(5,1,0)))
+c2=feat("SecondLine",Part.makeLine(V(1,4,0),V(5,4,0)))
+c3=feat("ThirdLine",Part.makeLine(V(1,7,0),V(5,7,0)))
+p=ProjectionPanel(q)
+assert p.curves_box.title()=="Curves" and p.targets_box.title()=="Faces / bodies"
+assert p.pick_role is None and not p.curves_button.isChecked() and not p.targets_button.isChecked()
+p.addSelection(doc.Name,c1.Name,"Edge1",V());p.addSelection(doc.Name,plate.Name,"Face1",V())
+assert not q.Curves and not q.Targets
+p.targets_button.click()
+assert p.pick_role=="targets" and p.targets_button.text()=="Selecting..."
+p.addSelection(doc.Name,plate.Name,"Face1",V())
+assert p.pick_role is None and q.Targets[0][0]==plate and p.targets_button.text()=="Use selected faces"
+p.addSelection(doc.Name,c1.Name,"Edge1",V());assert not q.Curves
+p.curves_button.click();p._ctrl_held=lambda:True
+p.addSelection(doc.Name,c1.Name,"Edge1",V())
+assert p.pick_role=="curves" and len(q.Curves)==1 and p.valid,p.status.text()
+p._ctrl_held=lambda:False
+p.addSelection(doc.Name,c2.Name,"Edge1",V())
+assert p.pick_role is None and len(q.Curves)==2 and len(q.Shape.Wires)==2
+assert p.curves_button.text()=="Use selected curves"
+p.addSelection(doc.Name,c3.Name,"Edge1",V());assert len(q.Curves)==2
+gui.Selection.getSelectionEx=lambda:[types.SimpleNamespace(Object=c3,SubElementNames=["Edge1"])]
+p.curves_button.click()
+assert p.pick_role is None and len(q.Curves)==3 and len(q.Shape.Wires)==3
+gui.Selection.getSelectionEx=lambda:[]
+p.curves_button.click();assert p.pick_role=="curves"
+p.targets_button.click();assert p.pick_role=="targets" and not p.curves_button.isChecked()
+p.targets_button.click();assert p.pick_role is None
 p.cleanup();assert root.getNumChildren()==0
 print("Trim Surface and Projected Curve UI smoke passed")
+# Direction selection must not accidentally append a second profile.
+from campsmith_surface.extrude import create_extrude
+from campsmith_surface.extrude_gui import ExtrudePanel
+curve=Part.BSplineCurve();curve.interpolate([V(0,0,0),V(1,2,3),V(2,-1,5),V(3,4,8)])
+source=feat("SpatialProfile",curve.toShape())
+axis=feat("ExtrudeAxis",Part.makeLine(V(),V(0,0,10)))
+e=create_extrude(doc,[(source,["Edge1"])])
+p=ExtrudePanel(e);assert not p.valid
+p.direction.setCurrentText("Z");assert p.valid and not p.taper.isEnabled()
+p.direction.setCurrentText("Selected");assert not p.valid
+p.pick_direction.click();p.addSelection(doc.Name,axis.Name,"Edge1",V())
+assert p.valid and len(p.refs)==1 and p.direction_ref[0]==axis and not p.pick_direction.isChecked()
+p.direction.setCurrentText("Normal");assert not p.valid and p.taper.isEnabled()
+p.cleanup();assert root.getNumChildren()==0
+print("Directional extrusion UI smoke passed")
+# Unstitch creates independent linked features only on acceptance.
+from campsmith_surface.unstitch_gui import UnstitchPanel
+source=feat("CompoundToUnstitch",Part.Compound([Part.makePlane(5,5),Part.makePlane(5,5,V(5,0,0))]))
+doc.openTransaction("Unstitch smoke")
+p=UnstitchPanel(doc)
+assert not p.valid and not p.picking
+p.pick_button.click();assert p.picking and p.pick_button.text()=="Selecting..."
+p.addSelection(doc.Name,source.Name,"Face1",V())
+assert p.valid and not p.picking and p.mode.currentText()=="By Region"
+assert p.parts_list.count()==2 and not p.outputs
+assert p.accept() and len(p.outputs)==2
+assert all(o.Source==source and o.StatusMessage=="OK" for o in p.outputs)
+box_source=feat("SolidToUnstitch",Part.makeBox(3,4,5))
+doc.openTransaction("Unstitch faces smoke")
+p=UnstitchPanel(doc,box_source)
+assert p.valid and p.mode.currentText()=="By Face" and p.parts_list.count()==6
+p.mode.setCurrentText("By Region");assert not p.valid
+p.mode.setCurrentText("By Face");assert p.valid
+p.reject()
+print("Unstitch UI smoke passed")

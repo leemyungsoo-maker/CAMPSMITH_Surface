@@ -11,6 +11,12 @@ documentation (MIT-licensed):
 - https://github.com/mitcad/Mitcad/blob/main/core/model-api/src/reference/sweeps-surfaces.md
 - https://github.com/mitcad/Mitcad/blob/main/app/commands/SweepCommands.cpp
 
+Full Round Fillet sizing is also informed by the three-face tangent-circle
+algorithm in the following MIT-licensed MitCad files:
+
+- https://github.com/mitcad/Mitcad/blob/main/geometry/src/full_round.cpp
+- https://github.com/mitcad/Mitcad/blob/main/geometry/src/dressup.cpp
+
 MitCad is not bundled or required to run this workbench. The CAMPSMITH
 Surface workbench retains its LGPL-2.1-or-later license.
 

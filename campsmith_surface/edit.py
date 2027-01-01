@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""Parametric independent mirror and native edge fillet."""
+"""Parametric independent mirror and constant-radius / full-round fillets."""
 import FreeCAD as App
 import Part
 from .loft import _world_shape
@@ -7,6 +7,7 @@ from .end_conditions import unit
 
 V=App.Vector
 PLANES=("XY","XZ","YZ","Selected face")
+FILLET_MODES=("Constant Radius","Full Round")
 
 
 def is_datum_plane(obj):
@@ -93,24 +94,49 @@ class SurfaceFillet:
         obj.addProperty("App::PropertyLinkSubGlobal","Edges","Fillet")
         obj.addProperty("App::PropertyLength","Radius","Fillet");obj.Radius=1.
         obj.addProperty("App::PropertyString","StatusMessage","Fillet");obj.setEditorMode("StatusMessage",1)
+        self.add_properties(obj)
         obj.Proxy=self
+
+    def add_properties(self,obj):
+        if "Mode" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyEnumeration","Mode","Fillet")
+            obj.Mode=list(FILLET_MODES)
+            obj.Mode=FILLET_MODES[0]
+        if "ComputedRadius" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyLength","ComputedRadius","Fillet","Actual automatic Full Round radius.")
+        obj.setEditorMode("ComputedRadius",1)
+        obj.setEditorMode("Radius",1 if str(obj.Mode)=="Full Round" else 0)
+
+    def onDocumentRestored(self,obj):
+        self.add_properties(obj)
+
+    def onChanged(self,obj,prop):
+        if prop=="Mode" and "Radius" in obj.PropertiesList:
+            obj.setEditorMode("Radius",1 if str(obj.Mode)=="Full Round" else 0)
 
     def execute(self,obj):
         try:
             ref=obj.Edges
             if not ref or not ref[0]:raise ValueError("Select fillet edges on one object.")
-            obj.Shape=fillet_shape(_world_shape(ref[0],""),ref[1],obj.Radius.Value)
+            source=_world_shape(ref[0],"")
+            if str(obj.Mode)=="Full Round":
+                from .full_round import full_round_shape
+                shape,radius=full_round_shape(source,ref[1])
+                obj.Shape=shape;obj.ComputedRadius=radius
+            else:
+                obj.Shape=fillet_shape(source,ref[1],obj.Radius.Value)
+                obj.ComputedRadius=0.
             obj.StatusMessage="OK"
         except Exception as exc:
-            obj.Shape=Part.Shape();obj.StatusMessage=str(exc)
+            obj.Shape=Part.Shape();obj.ComputedRadius=0.;obj.StatusMessage=str(exc)
             raise RuntimeError("Campsmith Fillet: "+str(exc)) from exc
 
     def dumps(self):return None
     def loads(self,state):pass
 
 
-def create_fillet(doc,ref=None):
+def create_fillet(doc,ref=None,mode="Constant Radius"):
     obj=doc.addObject("Part::FeaturePython","CampsmithFillet");obj.Label="Fillet"
-    SurfaceFillet(obj)
+    SurfaceFillet(obj);obj.Mode=mode
     if ref:obj.Edges=ref
     return obj
