@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+  <name>Campsmith Surface</name>
+  <description>FreeCAD-native parametric surface modelling, starting with surface loft.</description>
+  <version>0.1.0</version>
+  <date>2027-01-01</date>
+  <maintainer>CAMPSMITH LAB</maintainer>
+  <license file="LICENSE-LGPL-2.1.txt">LGPL-2.1-or-later</license>
+  <url type="repository" branch="main">https://github.com/leemyungsoo-maker/CAMPSMITH_Surface</url>
+  <url type="readme">https://github.com/leemyungsoo-maker/CAMPSMITH_Surface/blob/main/README.md</url>
+  <url type="bugtracker">https://github.com/leemyungsoo-maker/CAMPSMITH_Surface/issues</url>
+  <icon>campsmith_surface/icons/workbench.svg</icon>
+  <tag>surface</tag>
+  <tag>loft</tag>
+  <content>
+    <workbench>
+      <name>Campsmith Surface</name>
+      <classname>CampsmithSurfaceWorkbench</classname>
+      <subdirectory>./</subdirectory>
+      <icon>campsmith_surface/icons/workbench.svg</icon>
+    </workbench>
+  </content>
+</package>

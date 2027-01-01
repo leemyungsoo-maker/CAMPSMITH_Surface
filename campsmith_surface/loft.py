@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""FreeCAD-native parametric surface loft. No external modelling engine."""
+import FreeCAD as App
+import Part
+
+
+def _world_shape(obj, subname):
+    shape = obj.getSubObject(subname or "")
+    if shape is None or not hasattr(shape, "isNull") or shape.isNull():
+        raise ValueError("Missing geometry: {} {}".format(obj.Label, subname))
+    shape = shape.copy()
+    # getSubObject includes the object's own placement but not its containing
+    # Body/Part placement; transform into the document's global coordinates.
+    if hasattr(obj, "getGlobalPlacement") and hasattr(obj, "Placement"):
+        delta = obj.getGlobalPlacement().multiply(obj.Placement.inverse())
+        shape.Placement = delta.multiply(shape.Placement)
+    return shape
+
+
+def profile_wire(obj, subnames=()):
+    """One connected open/closed wire from a sketch, wire, or edge selection."""
+    names = [name for name in subnames if name]
+    shapes = [_world_shape(obj, name) for name in names or [""]]
+    if len(shapes) == 1:
+        shape = shapes[0]
+        if shape.ShapeType == "Wire":
+            return shape
+        if shape.ShapeType == "Edge":
+            return Part.Wire([shape])
+        if shape.ShapeType in ("Face", "Shell", "Solid", "CompSolid"):
+            raise ValueError("Select a wire or boundary edges, not a face or solid.")
+        if len(shape.Wires) == 1 and len(shape.Wires[0].Edges) == len(shape.Edges):
+            return shape.Wires[0]
+    edges = []
+    for shape in shapes:
+        if shape.ShapeType not in ("Wire", "Edge", "Compound"):
+            raise ValueError("Profile must contain curves only: " + obj.Label)
+        if shape.Faces:
+            raise ValueError("Select boundary edges rather than the whole solid.")
+        edges.extend(shape.Edges)
+    if not edges:
+        raise ValueError("Profile has no usable edges: " + obj.Label)
+    groups = Part.sortEdges(edges)
+    if len(groups) != 1:
+        raise ValueError("Each section must be a single connected wire: " + obj.Label)
+    wire = Part.Wire(groups[0])
+    if wire.isNull() or not wire.isValid() or len(wire.Edges) != len(edges):
+        raise ValueError("Invalid or branched profile: " + obj.Label)
+    return wire
+
+
+def build_surface(profiles, ruled=False, closed=False, max_degree=5):
+    """Return a non-solid loft in the order of the provided references."""
+    if len(profiles) < 2:
+        raise ValueError("Select at least two profiles.")
+    if closed and len(profiles) < 3:
+        raise ValueError("Closed loft requires at least three profiles.")
+    if not 2 <= int(max_degree) <= 14:
+        raise ValueError("Maximum degree must be between 2 and 14.")
+    seen = set()
+    wires = []
+    for obj, names in profiles:
+        if obj is None:
+            raise ValueError("A source profile has been deleted.")
+        if obj.Name in seen:
+            raise ValueError("Use a different source object for each profile.")
+        seen.add(obj.Name)
+        wire = profile_wire(obj, names)
+        if wire.isNull() or not wire.isValid():
+            raise ValueError("Invalid profile: " + obj.Label)
+        wires.append(wire)
+    if len({wire.isClosed() for wire in wires}) != 1:
+        raise ValueError("Do not mix open and closed profiles.")
+    shape = Part.makeLoft(wires, False, bool(ruled), bool(closed), int(max_degree))
+    if shape.isNull() or not shape.Faces or shape.Solids or not shape.isValid():
+        raise ValueError("The loft failed to create a valid surface.")
+    return shape
+
+
+class SurfaceLoft:
+    """Persistent FeaturePython proxy. Source references are saved in FCStd."""
+    def __init__(self, obj):
+        obj.addProperty("App::PropertyLinkSubList", "Profiles", "Loft",
+                        "Ordered source wires or edge groups.")
+        obj.addProperty("App::PropertyBool", "Ruled", "Loft",
+                        "Use straight transitions between sections.")
+        obj.addProperty("App::PropertyBool", "ClosedLoft", "Loft",
+                        "Connect the last section back to the first.")
+        obj.addProperty("App::PropertyIntegerConstraint", "MaxDegree", "Loft",
+                        "Maximum approximation degree for the smooth loft.")
+        obj.MaxDegree = (5, 2, 14, 1)
+        obj.addProperty("App::PropertyString", "StatusMessage", "Loft",
+                        "Last modelling result.")
+        obj.setEditorMode("StatusMessage", 1)
+        obj.Proxy = self
+
+    def execute(self, obj):
+        try:
+            result = build_surface(obj.Profiles, obj.Ruled, obj.ClosedLoft,
+                                   obj.MaxDegree)
+            obj.Shape = result
+            obj.StatusMessage = "OK"
+        except Exception as exc:
+            # Never leave a stale surface visible when a dependency is invalid.
+            obj.Shape = Part.Shape()
+            obj.StatusMessage = str(exc)
+            raise RuntimeError("Campsmith Surface Loft: " + str(exc)) from exc
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        pass
+
+
+def normalize_refs(profiles):
+    """LinkSubList requires an empty-string subelement for whole objects."""
+    return [(obj, list(names) or [""]) for obj, names in profiles]
+
+
+def create_loft(doc, profiles=()):
+    obj = doc.addObject("Part::FeaturePython", "CampsmithLoft")
+    obj.Label = "Surface Loft"
+    SurfaceLoft(obj)
+    obj.Profiles = normalize_refs(profiles)
+    return obj
