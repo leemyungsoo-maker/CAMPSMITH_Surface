@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.7.0 — Surface Extrude with taper/start fillet and Boundary Surface with per-edge G1.
+Version 0.7.1 — Coplanar Extrude chains, G1 Patch/Boundary Surface fixes, unified surface shading and native Part Design Sketch.
 
 ## Install
 
@@ -15,8 +15,8 @@ and select **Campsmith Surface** from the workbench selector.
 
 ## Create Sketch
 
-Use **Create Sketch** in the Campsmith Surface toolbar. It opens the native
-FreeCAD Sketcher command, including the normal plane/attachment selection.
+Use **Create Sketch** in the Campsmith Surface toolbar. It runs FreeCAD’s native Part Design New Sketch command, including its
+plane/attachment workflow. FreeCAD controls the actual dialog for the installed version.
 
 ## Loft
 
@@ -160,10 +160,15 @@ Loft focuses on section profiles; guide rails belong to a future Sweep command.
 1. Click **Patch** and select one closed boundary (or preselect its edges).
 2. With Chain Selection on, clicking a naked shell edge selects only its
    connected free-boundary loop, not the other end or internal seams.
-3. Choose **G0 Position**, **G1 Tangent** or **G2 Curvature** and inspect the
+3. Choose **G0**, **G1** or **G2** and inspect the
    preview. G0 planar loops use exact planar faces; nonplanar loops use native
    OCCT N-sided filling. G1/G2 require a unique adjacent supporting face for
-   each selected edge and may fail for incompatible constraints. This version
+   each selected edge. The filler receives the actual topological edge of
+   that face, not a separately copied coincident edge. A normal-ended
+   circular G1 loop uses a verified analytical hemisphere facing away
+   from its supports. A segmented matched Loft circle is accepted only
+   if its circular fit is within 0.00005 mm. Other cases use constrained
+   native filling and may fail for incompatible constraints. This version
    applies a single continuity setting to the loop; ambiguous support faces
    and inner holes are not yet supported.
 4. For separate patches to combine using Stitch, leave **Join to source surface** off.
@@ -210,8 +215,13 @@ end loops and is manually triggered to avoid expensive tests on every edit.
 ## Extrude
 
 Select a planar sketch, standalone planar wire, or connected edges of an
-existing surface, then click **Extrude**. Chain Selection uses the same
-connected/naked-edge behavior as Loft. Set the axial **Length** and optional
+existing surface, then click **Extrude**. Chain Selection expands only
+connected edges on the picked profile plane (and only free boundary edges
+of a surface). An open curved end of a surface selects that planar end,
+not its longitudinal edges or the opposite end. Closed planar slot loops
+still select all their connected edges. If a straight pick has several
+equally plausible planes, only its collinear chain is selected instead of
+guessing a plane. Set the axial **Length** and optional
 **Reverse direction**. The sketch normal supplies the starting direction;
 for other planar wires a deterministic plane normal is used. A lone straight
 surface edge needs a unique planar adjacent face to determine a plane.
@@ -253,8 +263,8 @@ Boundary Curves (sketches, standalone curves and 3D curves) and Boundary
 Edges (actual edges of existing faces). Chain Selection is optional and
 off by default so that individual edge constraints are easy to select.
 
-Each Boundary Edge has its own **Position (G0)** or **Tangent (G1)**
-setting. Curves always use Position because they have no adjacent surface
+Each Boundary Edge has its own **G0** or **G1**
+setting. Curves always use G0 because they have no adjacent surface
 tangent plane. Tangent uses the unique face adjoining the selected edge
 and is checked at sampled points to 0.5 degrees. Ambiguous interior edges
 are rejected for Tangent; select a free edge or use an isolated support
@@ -270,7 +280,7 @@ command (including its global G0/G1/G2 and optional Join).
 
 ## Testing
 
-39 automated geometry/regression tests pass with the installed Linux
+44 automated geometry/regression tests pass with the installed Linux
 FreeCAD 1.0.0 engine. They cover existing Loft and Blend Curve cases, exact
 straight-span geometry within tolerance, source positions, G1 tangent planes,
 Patch G0/G1/G2, save/reload, Stitch (separate caps, open/closed shells,
@@ -299,6 +309,25 @@ conditions, individually selected mixed G0/G1 boundary edges, and file
 save/reopen. The round Extrude plus Patch and Stitch passes both basic and
 detailed BOP Thickness checks at -1 and +1 mm; the filleted slot also passes
 the -1 mm Thickness check.
+
+Version 0.7.1 adds regression coverage for the reported five-edge Loft
+G1 cap (including its exact edge references, verified tangency, and
+Stitch to a BOP-valid solid), three quarter-cylinders with three Blend
+Curve-like boundary connections (all G0, then G1 on one, two and three
+edges; Stitch to an open shell), and open arc versus closed slot coplanar
+Extrude chains. A circular tube with two G1 domes closes into a BOP-valid
+solid, but the installed native Thickness engine cannot reliably remove
+those tangent dome faces: the tested ±1 mm two-dome removal produces
+invalid solids. Keeping the G1 dome and removing a flat G0 end instead
+passes both basic and detailed Thickness checks at ±1 mm. This is an
+explicit known limitation, not a successful two-dome Thickness test.
+The general noncircular constrained G1 cap still depends on OCCT's filling
+solver. Actual Windows FreeCAD 26.3 geometry and the Attachment dialog
+need verification on the user's installation.
+
+**Display:** New Loft, Extrude, Boundary Surface, Patch and Stitch features
+share the same default surface and line colors. Existing saved appearance
+and user-edited colors are preserved.
 
 **Before every Loft release:** run all tests including
 `tests/test_patch_thickness.py`, `tests/test_stitch.py` and `tests/test_surface_extension.py`. If Thickness fails or a new detailed

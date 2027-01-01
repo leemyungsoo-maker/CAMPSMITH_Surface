@@ -10,12 +10,71 @@ import FreeCAD as App
 import Part
 from .loft import profile_wire, normalize_refs, _world_shape
 from .end_conditions import unit, plane_normal, distance
-from .patch import _support, free_edge_indices
+from .patch import _support, free_edge_indices, boundary_chain
 from .stitch import _inspect_shell
 
 V=App.Vector
 ANGLE_TOL=math.cos(math.radians(.1))
 POSITION_TOL=1e-4
+
+
+def planar_profile_edge_names(obj,seed,tol=1e-5):
+    """Expand only the connected coplanar subset of a picked free boundary.
+
+    Curved picks determine their own plane. For a straight pick infer a
+    unique plane from adjoining edges, preferring the largest connected
+    coplanar subset. If equally plausible planes are present, preserve the
+    straight chain rather than silently choosing a different face.
+    """
+    names=boundary_chain(obj,seed)
+    if len(names)<=1 or not seed.startswith("Edge"):return names
+    source=obj.Shape
+    edges={n:source.Edges[int(n[4:])-1] for n in names}
+    samples={n:[e.valueAt(e.FirstParameter+(e.LastParameter-e.FirstParameter)*i/16)
+                for i in range(17)] for n,e in edges.items()}
+    endpoints={n:[v.Point for v in e.Vertexes] for n,e in edges.items()}
+    origin=samples[seed][0]
+    base=max((p-origin for p in samples[seed]),key=lambda v:v.Length)
+    if base.Length<tol:return [seed]
+    line=unit(base)
+    def fit(points):
+        cross=max((line.cross(p-origin) for p in points),key=lambda v:v.Length)
+        if cross.Length<=tol:return None
+        n=unit(cross)
+        if max(abs((p-origin).dot(n)) for p in points)>tol:return None
+        return n
+    def connected(allowed):
+        seen={seed};todo=[seed]
+        while todo:
+            name=todo.pop()
+            for other in allowed-seen:
+                if any((a-b).Length<=tol for a in endpoints[name] for b in endpoints[other]):
+                    seen.add(other);todo.append(other)
+        return seen
+    def group(n):
+        return connected({name for name,ps in samples.items()
+                          if max(abs((p-origin).dot(n)) for p in ps)<=tol})
+    n=fit(samples[seed])
+    if n is not None:
+        selected=group(n)
+    else:
+        # A nonplanar seed is not a straight edge. Leave it picked so the
+        # Extrude validation can present its ordinary nonplanar error.
+        if max(line.cross(p-origin).Length for p in samples[seed])>tol:return [seed]
+        candidates=set()
+        for name,ps in samples.items():
+            n=fit(samples[seed]+ps)
+            if n is not None:candidates.add(frozenset(group(n)))
+        if candidates:
+            largest=max(map(len,candidates))
+            best=[c for c in candidates if len(c)==largest]
+            if len(best)==1:selected=set(best[0])
+            else:selected=connected({name for name,ps in samples.items()
+                                     if max(line.cross(p-origin).Length for p in ps)<=tol})
+        else:
+            selected=connected({name for name,ps in samples.items()
+                                if max(line.cross(p-origin).Length for p in ps)<=tol})
+    return [seed]+[name for name in names if name!=seed and name in selected]
 
 
 def _tangent(e,u):

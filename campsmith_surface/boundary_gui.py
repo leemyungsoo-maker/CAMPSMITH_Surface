@@ -6,7 +6,7 @@ from .gui import QtWidgets, subobject_ref
 from .patch_gui import selected_boundary
 from .patch import boundary_chain
 from .boundary import create_boundary
-from . import icon_path
+from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 
 
 def _flat(refs):
@@ -51,7 +51,8 @@ class BoundaryPanel:
         self.edge_table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self.edge_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.edge_table.horizontalHeader().setSectionResizeMode(0,QtWidgets.QHeaderView.Stretch)
-        self.edge_table.horizontalHeader().setSectionResizeMode(1,QtWidgets.QHeaderView.ResizeToContents)
+        self.edge_table.horizontalHeader().setSectionResizeMode(1,QtWidgets.QHeaderView.Fixed)
+        sample=QtWidgets.QComboBox();sample.addItems(["G0","G1"]);self.edge_table.setColumnWidth(1,max(76,sample.sizeHint().width()+12))
         self.edge_table.setMinimumHeight(110);self.edge_table.setMaximumHeight(190)
         layout.addWidget(self.edge_table)
         self.chain=QtWidgets.QCheckBox("Chain Selection");self.chain.setChecked(False);layout.addWidget(self.chain)
@@ -59,7 +60,7 @@ class BoundaryPanel:
         for title,fn in (("Add selection",self.add_selection),("Remove",self.remove),("Clear",self.clear)):
             button=QtWidgets.QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
         layout.addLayout(row)
-        hint=QtWidgets.QLabel("One closed boundary. Sketches and standalone curves use Position. Set Tangent on each surface edge that must match its adjacent face.")
+        hint=QtWidgets.QLabel("One closed boundary. Sketches and standalone curves use G0. Set G1 on surface edges that must match their adjacent face.")
         hint.setWordWrap(True);layout.addWidget(hint)
         self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.sync();self.refresh()
@@ -77,7 +78,7 @@ class BoundaryPanel:
         for i,ref in enumerate(self.edges):
             obj,name=ref
             self.edge_table.setItem(i,0,QtWidgets.QTableWidgetItem(obj.Label+" / "+name))
-            mode=QtWidgets.QComboBox();mode.addItems(["Position (G0)","Tangent (G1)"])
+            mode=QtWidgets.QComboBox();mode.addItems(["G0","G1"])
             mode.setCurrentIndex(int(ref in self.tangents))
             mode.currentIndexChanged.connect(lambda value,r=ref:self.set_tangent(r,value))
             self.edge_table.setCellWidget(i,1,mode)
@@ -147,7 +148,7 @@ class BoundaryPanel:
 
 class BoundaryViewProvider:
     def __init__(self,vobj):
-        vobj.Proxy=self;vobj.ShapeColor=(.36,.73,.65);vobj.LineColor=(.12,.25,.29)
+        vobj.Proxy=self;vobj.ShapeColor=SURFACE_COLOR;vobj.LineColor=SURFACE_LINE_COLOR
     def getIcon(self):return icon_path("boundary.svg")
     def doubleClicked(self,vobj):
         if Gui.Control.activeDialog():return False

@@ -9,7 +9,7 @@ except ImportError:
         from PySide6 import QtCore, QtWidgets
     except ImportError:
         from PySide2 import QtCore, QtWidgets
-from . import icon_path
+from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .loft import create_loft, profile_wire, normalize_refs, SurfaceLoft, profile_edge_names
 from .segments import SPAN_MODES
 from .end_conditions import CONDITIONS
@@ -25,7 +25,7 @@ def selection_chain(obj,sub,chain):
     return [sub] if sub else []
 
 
-def selected_profiles(doc, exclude=None, chain=None):
+def selected_profiles(doc, exclude=None, chain=None, chain_resolver=profile_edge_names):
     """Group selected edges into one profile per source object, in selection order."""
     if chain is None:chain=chain_preference()
     refs = []
@@ -53,7 +53,7 @@ def selected_profiles(doc, exclude=None, chain=None):
                 sub = name
             if sub and not sub.startswith(("Edge", "Wire")):
                 continue
-            picked=selection_chain(obj,sub,chain)
+            picked=chain_resolver(obj,sub) if chain and sub.startswith("Edge") else ([sub] if sub else [])
             existing = next((row for row in refs if row[0] == obj), None)
             if existing:
                 if sub and existing[1]:
@@ -451,8 +451,8 @@ class LoftPanel:
 class LoftViewProvider:
     def __init__(self, vobj):
         vobj.Proxy = self
-        vobj.ShapeColor = (0.25, 0.68, 0.77)
-        vobj.LineColor = (0.12, 0.25, 0.29)
+        vobj.ShapeColor = SURFACE_COLOR
+        vobj.LineColor = SURFACE_LINE_COLOR
 
     def getIcon(self):
         return icon_path("loft.svg")
@@ -502,14 +502,14 @@ class LoftCommand:
 class SketchCommand:
     def GetResources(self):
         return {"Pixmap": icon_path("sketch.svg"),"MenuText":"Create Sketch",
-                "ToolTip":"Create a native FreeCAD sketch using the standard Sketcher command"}
+                "ToolTip":"Create a native Part Design sketch with the FreeCAD attachment workflow"}
 
     def IsActive(self):
         return App.ActiveDocument is not None and not Gui.Control.activeDialog()
 
     def Activated(self):
-        import SketcherGui
-        Gui.runCommand("Sketcher_NewSketch",0)
+        import PartDesignGui
+        Gui.runCommand("PartDesign_NewSketch",0)
 
 
 def register_commands():

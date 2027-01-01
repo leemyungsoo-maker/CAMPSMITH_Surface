@@ -3,9 +3,9 @@
 import FreeCAD as App
 import FreeCADGui as Gui
 from .gui import QtWidgets,QtCore,subobject_ref,chain_preference
-from . import icon_path
+from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .loft import normalize_refs
-from .patch import PATCH_MODES,boundary_chain,create_patch
+from .patch import PATCH_MODES,PATCH_LABELS,boundary_chain,create_patch
 
 
 def selected_boundary(doc,exclude=None,chain=True):
@@ -44,8 +44,8 @@ class PatchPanel:
         for title,fn in (("Add selection",self.add_selection),("Remove",self.remove),("Clear",self.clear)):
             button=QtWidgets.QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
         layout.addLayout(row)
-        self.mode=QtWidgets.QComboBox();self.mode.addItems(PATCH_MODES)
-        self.mode.setCurrentText(str(obj.Continuity))
+        self.mode=QtWidgets.QComboBox();self.mode.addItems(PATCH_LABELS)
+        self.mode.setCurrentIndex(PATCH_MODES.index(str(obj.Continuity)))
         options=QtWidgets.QFormLayout();options.addRow("Continuity",self.mode);layout.addLayout(options)
         self.join=QtWidgets.QCheckBox("Join to source surface (solid when closed)")
         self.join.setChecked(obj.JoinSource);layout.addWidget(self.join)
@@ -98,7 +98,7 @@ class PatchPanel:
             if existing:existing[1].append(name)
             else:grouped.append((obj,[name]))
         self.obj.Boundary=normalize_refs(grouped)
-        self.obj.Continuity=self.mode.currentText();self.obj.JoinSource=self.join.isChecked()
+        self.obj.Continuity=PATCH_MODES[self.mode.currentIndex()];self.obj.JoinSource=self.join.isChecked()
         self.doc.recompute()
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         if self.valid:
@@ -130,7 +130,7 @@ class PatchPanel:
 
 class PatchViewProvider:
     def __init__(self,vobj):
-        vobj.Proxy=self;vobj.ShapeColor=(0.36,0.73,0.65);vobj.LineColor=(0.12,0.25,0.29)
+        vobj.Proxy=self;vobj.ShapeColor=SURFACE_COLOR;vobj.LineColor=SURFACE_LINE_COLOR
     def getIcon(self):return icon_path("patch.svg")
     def doubleClicked(self,vobj):
         if Gui.Control.activeDialog():return False

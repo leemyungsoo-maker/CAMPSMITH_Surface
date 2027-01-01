@@ -5,13 +5,19 @@ import Part
 from .loft import _world_shape, normalize_refs
 from .end_conditions import distance, unit
 
+# Keep persisted enum values for FCStd compatibility. The task panel
+# displays the short G0/G1/G2 labels independently.
 PATCH_MODES=("G0 Position","G1 Tangent","G2 Curvature")
+PATCH_LABELS=("G0","G1","G2")
+TANGENT_TOL=math.radians(.5)
+BOUNDARY_TOL=1e-4
 
 
 def free_edge_indices(shape):
     if not shape.Faces:return list(range(len(shape.Edges)))
     result=[]
     for i,e in enumerate(shape.Edges):
+        if e.Degenerated:continue
         faces=shape.ancestorsOfType(e,Part.Face)
         if len(faces)==1 and not e.isSeam(faces[0]):result.append(i)
     return result
@@ -51,16 +57,154 @@ def edge_records(refs):
     return records
 
 
+def _same_geometry(a,b,tol=1e-5):
+    if a.isSame(b):return True
+    if abs(a.Length-b.Length)>tol:return False
+    return all(distance(a.valueAt(a.FirstParameter+(a.LastParameter-a.FirstParameter)*i/8),b)<tol
+               for i in range(9))
+
+
+def _edge_on_face(edge,face):
+    """Return the topological edge owned by the face, including its pcurve.
+
+    An independently copied, merely coincident edge is not a valid
+    MakeFilling G1/G2 constraint. Passing one can crash native OCCT.
+    """
+    matches=[e for e in face.Edges if e.isSame(edge)]
+    if not matches:
+        matches=[e for e in face.Edges if _same_geometry(edge,e)]
+    if len(matches)!=1 or matches[0].isSeam(face):
+        raise ValueError("G1/G2 requires an unambiguous non-seam edge of the support face.")
+    return matches[0]
+
+
 def _support(obj,name,edge):
     shape=_world_shape(obj,"")
-    # Find by actual boundary geometry; getSubObject may have copied topology.
-    candidates=[]
-    for f in shape.Faces:
-        for e in f.Edges:
-            if abs(e.Length-edge.Length)<1e-5 and all(distance(edge.valueAt(edge.FirstParameter+(edge.LastParameter-edge.FirstParameter)*i/6),e)<1e-5 for i in range(7)):
-                candidates.append(f);break
-    if len(candidates)!=1:raise ValueError("G1/G2 needs one unambiguous adjacent support face on "+obj.Label+" / "+name+".")
+    # Resolve the actual indexed edge and its incident face in one shape
+    # copy, not independently copied coincident edges.
+    if not name.startswith("Edge") or not name[4:].isdigit():
+        raise ValueError("G1/G2 requires a surface edge.")
+    i=int(name[4:])-1
+    if not 0<=i<len(shape.Edges) or not _same_geometry(edge,shape.Edges[i]):
+        raise ValueError("Cannot resolve the selected edge on its source surface.")
+    owned=shape.Edges[i]
+    candidates=shape.ancestorsOfType(owned,Part.Face)
+    if len(candidates)!=1 or owned.isSeam(candidates[0]):
+        raise ValueError("G1/G2 needs one unambiguous adjacent support face on "+obj.Label+" / "+name+".")
     return candidates[0]
+
+
+def _check_tangent(face,edge,support):
+    for i in range(1,32):
+        p=edge.valueAt(edge.FirstParameter+(edge.LastParameter-edge.FirstParameter)*i/32)
+        a=unit(face.normalAt(*face.Surface.parameter(p)))
+        b=unit(support.normalAt(*support.Surface.parameter(p)))
+        if abs(a.dot(b))<math.cos(TANGENT_TOL):
+            raise ValueError("Selected G1 edge did not meet tangency within 0.5 degrees.")
+
+
+def _circular_cap(wire,edges,supports):
+    """One analytic hemisphere for a circular, normal-ended boundary.
+
+    Matched Loft profiles are segmented approximations to circles.
+    Accept a circle fit only within 0.00005 mm, verify the input support
+    tangent planes independently, and point the dome away from the source.
+    """
+    plane=wire.findPlane()
+    if plane is None:return None
+    planar=Part.Face(wire)
+    if not planar.isValid() or planar.Area<=1e-12:return None
+    center=planar.CenterOfMass;radius=math.sqrt(planar.Area/math.pi)
+    n=unit(plane.Axis)
+    fit_tol=5e-5
+    if radius<1e-5:return None
+    directions=[]
+    for edge,support in zip(edges,supports):
+        for i in range(33):
+            p=edge.valueAt(edge.FirstParameter+(edge.LastParameter-edge.FirstParameter)*i/32)
+            if abs((p-center).Length-radius)>fit_tol:return None
+            if i==0 or i==32:continue
+            sn=unit(support.normalAt(*support.Surface.parameter(p)))
+            if abs(sn.dot(n))>math.sin(TANGENT_TOL):return None
+            # The axial tangent pointing away from the trimmed support is
+            # the side with a larger distance to that face.
+            eps=max(1e-5,min(.01,radius*.001))
+            plus=distance(p+n*eps,support);minus=distance(p-n*eps,support)
+            if abs(plus-minus)<eps*.2:return None
+            directions.append(1 if plus>minus else -1)
+    if not directions or min(directions)!=max(directions):return None
+    sphere=Part.makeSphere(radius,center,n*directions[0],0,90,360)
+    candidates=[f for f in sphere.Faces if isinstance(f.Surface,Part.Sphere)]
+    if len(candidates)!=1:return None
+    face=candidates[0]
+    try:
+        if not face.isValid():return None
+        _verify_boundary(face,edges,BOUNDARY_TOL)
+        for e,support in zip(edges,supports):_check_tangent(face,e,support)
+        face.check(True)
+    except Exception:return None
+    return face
+
+
+def constrained_filling(wire,edges,supports,orders):
+    """Common safe solver for Patch and Boundary Surface (per-edge orders)."""
+    if len(edges)!=len(supports) or len(edges)!=len(orders):
+        raise ValueError("Invalid boundary constraints.")
+    # Rebind every non-G0 constraint to the *actual* support face edge.
+    # Do not invoke MakeFilling with mismatched edge/face topology.
+    bound=[]
+    for e,s,order in zip(edges,supports,orders):
+        if order:
+            if s is None:raise ValueError("G1/G2 requires an adjacent support face.")
+            actual=_edge_on_face(e,s)
+            if not any(actual.isSame(k) for k in s.Edges):
+                raise ValueError("Support edge is not owned by its face.")
+            bound.append(actual)
+        else:bound.append(e)
+    if all(o==1 for o in orders):
+        cap=_circular_cap(wire,edges,supports)
+        if cap is not None:return cap
+    # Exact plane where allowed. G2 still uses native curvature constraints.
+    if wire.findPlane() is not None and max(orders,default=0)<=1:
+        planar=Part.Face(wire)
+        try:
+            if not planar.isValid():raise ValueError("Invalid planar boundary.")
+            for e,s,order in zip(edges,supports,orders):
+                if order:_check_tangent(planar,e,s)
+            _verify_boundary(planar,edges,BOUNDARY_TOL)
+            return planar
+        except ValueError:pass
+    errors=[]
+    # First use the original resolution, then a denser approximation only
+    # if a G1/G2 solution needs refinement. Never downgrade continuity.
+    settings=[(25,3,8,12)]
+    if any(orders):settings.append((40,5,12,20))
+    for samples,iterations,max_degree,max_segments in settings:
+        try:
+            filler=Part.BRepOffsetAPI.MakeFilling()
+            filler.setConstrParam(1e-5,BOUNDARY_TOL,TANGENT_TOL,.1)
+            filler.setResolParam(3,samples,iterations,False)
+            filler.setApproxParam(max_degree,max_segments)
+            for e,s,order in zip(bound,supports,orders):
+                if order:filler.add(e,s,order,True)
+                else:filler.add(e,0,True)
+            filler.build()
+            if not filler.isDone():raise ValueError("Could not solve the requested boundary continuity.")
+            result=filler.shape()
+            if len(result.Faces)!=1:raise ValueError("Filling did not produce exactly one face.")
+            face=result.Faces[0]
+            if face.isNull() or not face.isValid():raise ValueError("Filling is not a valid face.")
+            if filler.G0Error()>BOUNDARY_TOL:raise ValueError("Boundary tolerance exceeded 0.0001 mm.")
+            if any(orders) and filler.G1Error()>TANGENT_TOL:
+                raise ValueError("Filling tangent tolerance exceeded 0.5 degrees.")
+            if 2 in orders and filler.G2Error()>.1:raise ValueError("Filling curvature tolerance was exceeded.")
+            _verify_boundary(face,edges,BOUNDARY_TOL)
+            for e,s,order in zip(edges,supports,orders):
+                if order:_check_tangent(face,e,s)
+            return face
+        except Exception as exc:
+            errors.append(str(exc) or "Native constrained filling failed.")
+    raise ValueError(errors[-1]+" Check boundary/support compatibility.") from None
 
 
 def _verify_boundary(face,edges,tol):
@@ -70,7 +214,8 @@ def _verify_boundary(face,edges,tol):
             if distance(p,face)>tol:raise ValueError("Patch does not follow its boundary within tolerance.")
 
 
-def make_patch(edges, mode="G0 Position", supports=None):
+def make_patch(edges, mode=PATCH_MODES[0], supports=None):
+    if mode in PATCH_LABELS:mode=PATCH_MODES[PATCH_LABELS.index(mode)]
     if mode not in PATCH_MODES:raise ValueError("Unknown continuity.")
     if not edges:raise ValueError("Select a closed boundary.")
     groups=Part.sortEdges(edges)
@@ -78,74 +223,27 @@ def make_patch(edges, mode="G0 Position", supports=None):
     wire=Part.Wire(groups[0])
     if not wire.isClosed() or not wire.isValid() or len(wire.Edges)!=len(edges):
         raise ValueError("Patch needs one valid, closed, unbranched loop.")
-    if mode==PATCH_MODES[0] and wire.findPlane() is not None:
-        face=Part.Face(wire) # exact planar cap
-    else:
-        order=PATCH_MODES.index(mode)
-        filler=Part.BRepOffsetAPI.MakeFilling()
-        filler.setConstrParam(1e-5,1e-4,.0087,.1)
-        filler.setResolParam(3,25,3,False)
-        filler.setApproxParam(8,12)
-        if order and (not supports or len(supports)!=len(edges)):
-            raise ValueError("G1/G2 requires an adjacent support face for every boundary edge.")
-        for i,e in enumerate(edges):
-            if order:filler.add(e,supports[i],order,True)
-            else:filler.add(e,0,True)
-        filler.build()
-        if not filler.isDone():raise ValueError("Could not solve the requested patch continuity.")
-        result=filler.shape()
-        if len(result.Faces)!=1:raise ValueError("Filling did not produce exactly one face.")
-        face=result.Faces[0]
-        if filler.G0Error()>1e-4:raise ValueError("Patch boundary tolerance was exceeded.")
-        if order and filler.G1Error()>.0087:raise ValueError("Patch tangent tolerance was exceeded.")
-        if order==2 and filler.G2Error()>.1:raise ValueError("Patch curvature tolerance was exceeded.")
-        if order:
-            for e,support in zip(edges,supports):
-                for i in range(1,16):
-                    p=e.valueAt(e.FirstParameter+(e.LastParameter-e.FirstParameter)*i/16)
-                    u,v=face.Surface.parameter(p);x,y=support.Surface.parameter(p)
-                    if abs(unit(face.normalAt(u,v)).dot(unit(support.normalAt(x,y))))<math.cos(math.radians(.5)):
-                        raise ValueError("Patch tangent continuity could not be verified.")
-    if face.isNull() or not face.isValid():raise ValueError("Patch is not a valid face.")
-    _verify_boundary(face,edges,1e-4)
-    return face
+    order=PATCH_MODES.index(mode)
+    if order and (not supports or len(supports)!=len(edges)):
+        raise ValueError("G1/G2 requires an adjacent support face for every boundary edge.")
+    return constrained_filling(wire,edges,supports if order else [None]*len(edges),[order]*len(edges))
 
 
 def join_patch(source,patch):
-    """Join one face to an open surface; make a solid only if truly closed."""
+    """Sew one cap to a source shell, using the existing checked Stitch path."""
     if source.Solids or not source.Faces:raise ValueError("Join requires an open source surface, not a solid.")
     if len(source.Shells)>1:raise ValueError("Join requires one connected source shell.")
-    # Part.makeShell sews matching edges and may preserve initial orientations.
-    # Try both patch directions and verify shared topology and solid validity.
-    for reverse in (False,True):
-        cap=patch.copy()
-        if reverse:cap.reverse()
-        shell=Part.makeShell(source.Faces+[cap])
-        if len(shell.Shells)!=1 or len(shell.Faces)!=len(source.Faces)+1 or not shell.isValid():continue
-        # Every cap edge must be a shared edge after sewing.
-        if len(free_edge_indices(shell))>=len(free_edge_indices(source)):continue
-        if not shell.isClosed():
-            if any(len(shell.ancestorsOfType(e,Part.Face))==2 and
-                   _same_edge_orientation(shell,e) for e in shell.Edges):continue
-            return shell
-        solid=Part.makeSolid(shell)
-        if solid.Volume<0:solid.reverse()
-        if solid.isValid() and len(solid.Solids)==1 and solid.Volume>0:return solid
-    raise ValueError("Patch could not be joined into one valid shell or solid.")
-
-
-def _same_edge_orientation(shell,edge):
-    directions=[]
-    for f in shell.ancestorsOfType(edge,Part.Face):
-        for e in f.Edges:
-            if e.isSame(edge):directions.append(e.Orientation);break
-    return len(directions)==2 and directions[0]==directions[1]
+    from .stitch import stitch_shapes
+    result,free,_=stitch_shapes([source,patch])
+    if free>=len(free_edge_indices(source)):
+        raise ValueError("Patch could not close a source boundary.")
+    return result
 
 
 def build_patch(refs,mode=PATCH_MODES[0],join=False):
     records=edge_records(refs)
     edges=[e for _,_,e in records]
-    supports=[_support(o,n,e) for o,n,e in records] if mode!=PATCH_MODES[0] else None
+    supports=[_support(o,n,e) for o,n,e in records] if mode not in (PATCH_MODES[0],PATCH_LABELS[0]) else None
     face=make_patch(edges,mode,supports)
     if join:
         sources={o.Name:o for o,_,_ in records}

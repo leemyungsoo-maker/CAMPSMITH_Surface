@@ -2,10 +2,10 @@
 """Task panel for normal and tapered surface extrusion."""
 import FreeCAD as App
 import FreeCADGui as Gui
-from .gui import QtWidgets, selected_profiles, subobject_ref, selection_chain, chain_preference
+from .gui import QtWidgets, selected_profiles, subobject_ref, chain_preference
 from .loft import normalize_refs
-from .extrude import create_extrude
-from . import icon_path
+from .extrude import create_extrude, planar_profile_edge_names
+from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 
 
 class ExtrudePanel:
@@ -18,6 +18,7 @@ class ExtrudePanel:
         layout.addWidget(QtWidgets.QLabel("Profile (one planar wire)"))
         self.list=QtWidgets.QListWidget();self.list.setMaximumHeight(100);layout.addWidget(self.list)
         self.chain=QtWidgets.QCheckBox("Chain Selection");self.chain.setChecked(chain_preference())
+        self.chain.setToolTip("Select connected edges on the picked profile plane only.")
         layout.addWidget(self.chain)
         row=QtWidgets.QHBoxLayout()
         for title,fn in (("Add selection",self.add_selection),("Remove",self.remove),("Clear",self.clear)):
@@ -74,11 +75,11 @@ class ExtrudePanel:
         if source is None:return
         obj,sub=subobject_ref(source,subname)
         if obj==self.obj or not hasattr(obj,"Shape") or not sub.startswith("Edge"):return
-        try:self.add_refs([(obj,selection_chain(obj,sub,True))])
+        try:self.add_refs([(obj,planar_profile_edge_names(obj,sub))])
         except Exception as exc:self.status.setText(str(exc))
 
     def add_selection(self):
-        try:self.add_refs(selected_profiles(self.doc,self.obj,self.chain.isChecked()))
+        try:self.add_refs(selected_profiles(self.doc,self.obj,self.chain.isChecked(),planar_profile_edge_names))
         except Exception as exc:self.status.setText(str(exc))
 
     def remove(self):
@@ -120,7 +121,7 @@ class ExtrudePanel:
 
 class ExtrudeViewProvider:
     def __init__(self,vobj):
-        vobj.Proxy=self;vobj.ShapeColor=(.31,.67,.75);vobj.LineColor=(.12,.25,.29)
+        vobj.Proxy=self;vobj.ShapeColor=SURFACE_COLOR;vobj.LineColor=SURFACE_LINE_COLOR
     def getIcon(self):return icon_path("extrude.svg")
     def doubleClicked(self,vobj):
         if Gui.Control.activeDialog():return False
@@ -142,7 +143,7 @@ class ExtrudeCommand:
         if not doc or Gui.Control.activeDialog():return
         doc.openTransaction("Create Surface Extrude")
         try:
-            obj=create_extrude(doc,selected_profiles(doc,chain=chain_preference()))
+            obj=create_extrude(doc,selected_profiles(doc,chain=chain_preference(),chain_resolver=planar_profile_edge_names))
             ExtrudeViewProvider(obj.ViewObject);Gui.Control.showDialog(ExtrudePanel(obj))
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith Surface Extrude: "+str(exc)+"\n")

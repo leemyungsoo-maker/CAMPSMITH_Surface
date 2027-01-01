@@ -3,7 +3,7 @@
 import FreeCAD as App
 import FreeCADGui as Gui
 from .gui import QtWidgets,subobject_ref
-from . import icon_path
+from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .stitch import create_stitch,DEFAULT_TOLERANCE,MIN_TOLERANCE,MAX_TOLERANCE
 
 
@@ -127,7 +127,7 @@ class StitchPanel:
 
 class StitchViewProvider:
     def __init__(self,vobj):
-        vobj.Proxy=self;vobj.ShapeColor=(0.28,0.7,0.75);vobj.LineColor=(0.12,0.25,0.29)
+        vobj.Proxy=self;vobj.ShapeColor=SURFACE_COLOR;vobj.LineColor=SURFACE_LINE_COLOR
     def getIcon(self):return icon_path("stitch.svg")
     def doubleClicked(self,vobj):
         if Gui.Control.activeDialog():return False
