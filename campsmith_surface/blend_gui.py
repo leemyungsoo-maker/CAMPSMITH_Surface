@@ -97,8 +97,11 @@ class BlendEndControls:
         flip=QtWidgets.QPushButton("Other endpoint")
         flip.clicked.connect(lambda:self.parameter.setValue(1.0 if self.parameter.value()<0.5 else 0.0))
         grid.addRow(flip)
-        self.continuity=QtWidgets.QComboBox();self.continuity.addItems(CONTINUITY)
-        self.continuity.setCurrentText(str(getattr(o,prefix+"Continuity")))
+        self.continuity=QtWidgets.QComboBox();self.continuity.addItems(CONTINUITY[:2])
+        saved=str(getattr(o,prefix+"Continuity"))
+        if saved in CONTINUITY[2:]:
+            self.continuity.addItem("Legacy "+saved);self.continuity.setCurrentIndex(2);self.continuity.model().item(2).setEnabled(False)
+        else:self.continuity.setCurrentText(saved)
         grid.addRow("Continuity",self.continuity)
         self.magnitude=QtWidgets.QDoubleSpinBox()
         self.magnitude.setDecimals(2);self.magnitude.setRange(0.01,100);self.magnitude.setSingleStep(.1)
@@ -173,6 +176,10 @@ class BlendPanel:
         self.refresh()
 
     def refresh(self,*_):
+        if any(end.continuity.currentIndex()>=2 for end in self.ends):
+            self.valid=False
+            self.status.setText("Legacy G2/G3 is temporarily disabled. Choose G0/G1 at both ends to edit, or Cancel to preserve the saved settings.")
+            return
         for end in self.ends:end.write()
         self.doc.recompute()
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()

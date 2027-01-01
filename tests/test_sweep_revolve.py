@@ -48,9 +48,22 @@ class MotionTests(unittest.TestCase):
         for t in (-1.,1.):
             h,w=check_thickness(Part.makeShell(o.Shape.Faces),t);self.assertTrue(h.isValid());self.assertFalse(w)
         o.Angle=90.;o.Symmetric=True;self.doc.recompute()
-        self.assertEqual(o.StatusMessage,"OK");self.assertAlmostEqual(o.Shape.Area,math.pi*5*20/2,places=5)
+        self.assertEqual(o.StatusMessage,"OK");self.assertAlmostEqual(o.Shape.Area,math.pi*5*20,places=5)
         line=self.feature("Axis",Part.makeLine(V(0,0,0),V(0,0,10)))
         o.Axis="Selected axis";o.AxisReference=(line,["Edge1"]);self.doc.recompute();self.assertEqual(o.StatusMessage,"OK")
+    def test_revolve_legacy_angle_migration(self):
+        p=self.feature("Profile",Part.makeLine(V(5,0,0),V(5,0,20)))
+        o=create_revolve(self.doc,[(p,[])]);self.doc.recompute()
+        o.Symmetric=True;o.Angle=135.;self.doc.recompute()
+        area=o.Shape.Area
+        with tempfile.TemporaryDirectory() as tmp:
+            # Simulate a legacy save with a 270 degree total angle.
+            o.removeProperty("AngleConvention");o.Angle=270.
+            path=os.path.join(tmp,"legacy.FCStd");self.doc.saveAs(path);name=o.Name
+            A.closeDocument(self.doc.Name);self.doc=A.openDocument(path)
+            o=self.doc.getObject(name);o.touch();self.doc.recompute()
+            self.assertEqual(o.StatusMessage,"OK");self.assertAlmostEqual(o.Angle.Value,135.)
+            self.assertAlmostEqual(o.Shape.Area,area,places=5)
     def test_datum_mirror(self):
         o=self.feature("Box",Part.makeBox(10,10,10,V(10,0,0)))
         body=self.doc.addObject("PartDesign::Body","Body");dp=body.newObject("PartDesign::Plane","DatumPlane")

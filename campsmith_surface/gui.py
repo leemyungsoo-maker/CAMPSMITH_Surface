@@ -543,3 +543,7 @@ def register_commands():
     from .sweep_revolve_gui import MotionCommand
     Gui.addCommand("CampsmithSurface_Sweep", MotionCommand("Sweep"))
     Gui.addCommand("CampsmithSurface_Revolve", MotionCommand("Revolve"))
+
+    from .offset_thickness_gui import WallCommand
+    Gui.addCommand("CampsmithSurface_Offset", WallCommand("Offset"))
+    Gui.addCommand("CampsmithSurface_Thickness", WallCommand("Thickness"))

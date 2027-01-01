@@ -285,6 +285,9 @@ def constrained_filling(wire,edges,supports,orders,internal=()):
     if internal and not any(orders):
         exact=_elliptic_bowl(edges,internal)
         if exact is not None:return exact
+        from .profile_network import diametric_profile_filling
+        profile=diametric_profile_filling(edges,internal)
+        if profile is not None:return profile
         from .curve_network import elliptic_network
         network=elliptic_network(edges,internal)
         if network is not None:return network
@@ -416,12 +419,15 @@ class SurfacePatch:
     def __init__(self,obj):
         obj.addProperty("App::PropertyLinkSubList","Boundary","Patch","Edges of one closed boundary.")
         obj.addProperty("App::PropertyEnumeration","Continuity","Patch","Boundary continuity; G1/G2 use adjacent faces.")
-        obj.Continuity=list(PATCH_MODES);obj.Continuity=PATCH_MODES[0]
+        obj.Continuity=list(PATCH_MODES);obj.Continuity=PATCH_MODES[0];obj.setEditorMode("Continuity",1)
         obj.addProperty("App::PropertyBool","JoinSource","Patch","Sew to one source surface and make a solid if closed.")
         obj.JoinSource=False
         obj.addProperty("App::PropertyString","StatusMessage","Patch","Last modelling result.")
         obj.setEditorMode("StatusMessage",1)
         obj.Proxy=self
+
+    def onDocumentRestored(self,obj):
+        obj.setEditorMode("Continuity",1)
 
     def execute(self,obj):
         try:

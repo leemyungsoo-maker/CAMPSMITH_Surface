@@ -2,7 +2,7 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.9.0 — Surface Sweep and Revolve, intersecting elliptic-rim curve networks, unified Boundary continuity tables and 3D chain previews, datum-plane Mirror, and default chain selection for Patch.
+Version 0.10.0 — Independent Offset Surface and Thickness, diametric internal curve filling, per-side symmetric Revolve, and G0/G1-only modelling dialogs.
 
 ## Install
 
@@ -143,7 +143,7 @@ or Ctrl-select the edges before running the command. Each connection has
 its own settings:
 
 - Position (0–1) along the edge, plus Other endpoint shortcut.
-- Continuity: G0 Position, G1 Tangent (default), G2 Curvature or G3 Curvature rate.
+- Continuity: G0 Position or G1 Tangent (default).
 - Magnitude (relative tangent size) and Reverse tangent.
 - Live preview and transient endpoint markers; edit by double-clicking
   the feature in the tree.
@@ -153,16 +153,16 @@ application. Can join edges on the same or different source objects and
 3D edges on different planes. Select specific edges, or a single-edge
 curve feature. An output Blend Curve can be used as a curve profile by Loft.
 
-Loft focuses on section profiles; guide rails belong to a future Sweep command.
+Loft focuses on section profiles; guide rails belong to Surface Sweep.
 
 ## Patch
 
 1. Click **Patch** and select one closed boundary (or preselect its edges).
 2. With Chain Selection on, clicking a naked shell edge selects only its
    connected free-boundary loop, not the other end or internal seams.
-3. Choose **G0**, **G1** or **G2** and inspect the
+3. Choose **G0** or **G1** and inspect the
    preview. G0 planar loops use exact planar faces; nonplanar loops use native
-   OCCT N-sided filling. G1/G2 require a unique adjacent supporting face for
+   OCCT N-sided filling. G1 requires a unique adjacent supporting face for
    each selected edge. The filler receives the actual topological edge of
    that face, not a separately copied coincident edge. A normal-ended
    circular G1 loop uses a verified analytical hemisphere facing away
@@ -177,7 +177,7 @@ Loft focuses on section profiles; guide rails belong to a future Sweep command.
    Patch generates one solid when the shell is closed. Join hides the source
    on acceptance but retains its parametric reference.
 5. Double-click the feature to edit. Select both cap faces of the closed solid
-   and run FreeCAD's Part Thickness to create an open-ended hollow solid.
+   and run Campsmith Thickness to create an open-ended hollow solid.
 
 ## Stitch
 
@@ -199,7 +199,7 @@ select a Surface Loft and two independent Surface Patch features.
   parametric references; double-click Stitch to edit or recompute after a
   source changes. No source surfaces are deleted or moved.
 - For Thickness, select both cap faces of the resulting solid and use the
-  native **Part Thickness** operation. Stitch is a topological operation, not
+  Campsmith **Thickness** operation, or apply Thickness directly to an open shell. Stitch is a topological operation, not
   a G1/G2 surface-blending or arbitrary gap-filling tool.
 
 ### Check Thickness
@@ -263,10 +263,8 @@ Boundary Curves (sketches, standalone curves and 3D curves) and Boundary
 Edges (actual edges of existing faces). Chain Selection is optional and
 off by default so that individual edge constraints are easy to select.
 
-Each Boundary Edge has its own **G0, G1 or G2** setting. G1 follows
+Each Boundary Edge has its own **G0 or G1** setting. G1 follows
 the unique adjacent face, with sampled tangent-angle verification to 0.5°.
-G2 also compares signed normal curvature in three directions, with a sampled
-absolute tolerance of 0.001/mm or 2% relative tolerance (whichever is greater).
 Ambiguous interior edges are rejected. The existing boundary solver tolerance
 is 0.0001 mm; native trimmed BRep tolerance can be larger, so a successful
 preview is not a guarantee of machining precision or Thickness.
@@ -287,11 +285,14 @@ exact surface of revolution or its affine transform. Compatible full-chord
 networks aligned with the axes of a circular or elliptic rim, with G0 outer
 boundary, can also use a single smooth B-spline height-field surface. Arc
 and B-spline guides are allowed, including multiple guides in each direction.
-Each guide must be monotonic in its section direction, end on the rim and
+For that network path each guide must be monotonic in its section direction, end on the rim and
 meet crossing guides within 0.0001 mm. Use B-Spline From Knots to constrain
 the actual spline intersections instead of its control poles. This solver
 uses NumPy when available and verifies the resulting trimmed face and all
-input curves. It is not a general arbitrary 3D curve-network solver. Other
+input curves. It is not a general arbitrary 3D curve-network solver. A separate parametric disk solver
+handles a single diametric B-spline or tangent-connected chain of arcs on a
+circular/elliptic G0 rim, including guides that bend back in their projection.
+Its sampled input deviation is at most 0.0001 mm and the face must pass detailed BOP. Other
 configurations continue through native non-boundary filling; an unsolved
 network is reported, not silently approximated outside tolerance.
 
@@ -317,7 +318,9 @@ in this initial implementation.
 
 **Surface Revolve:** rotate a profile around X/Y/Z, a selected straight edge
 or a datum axis. Set an angle up to 360°, reverse direction, or use a
-symmetric angle. A profile may touch the axis at an endpoint, but an entire
+symmetric angle. In symmetric mode the value is **per side** (90° means
+90° in each direction, 180° total); maximum input 180°. Existing symmetric
+Revolve features migrate their old total-angle value to preserve geometry. A profile may touch the axis at an endpoint, but an entire
 edge lying on the axis is not a valid surface-generating segment.
 
 Both commands create linked uncapped surfaces with live previews and
@@ -344,11 +347,46 @@ and inspect the live preview. The source can be hidden on acceptance. General
 full-round (three-face) and pointed-vertex fillets are not implemented in
 this release; native failures are reported without modifying the source.
 
+## Offset Surface and Thickness
+
+Both commands are in Edit Surface and create linked, standalone features.
+No BaseFeature conversion or Part Design Body is required. Select a single
+connected surface or Stitch feature; for Thickness on a solid, select the
+faces to remove as openings. Loose surfaces must be stitched first.
+
+- **Offset Surface:** positive distance follows source normals; Reverse
+  changes the direction. The result is a surface (not a solid).
+- **Thickness:** enter total wall thickness and choose Positive normal,
+  Negative normal (default), or Symmetric (half the value per side).
+  Symmetric is available for surface inputs only. The result must be a
+  single positive-volume solid.
+- Both commands have an explicit Update preview button, optional Refine,
+  tolerance (default 0.0001 mm), and Hide source on OK. The preview
+  reports the method, detailed geometry check and actual BRep tolerance.
+  Corner options apply to direct offsets; native solid hollowing uses
+  its own corner settings.
+- Planes and complete circular cylinders use exact analytic geometry.
+  Other shapes use OCCT offset operations; an open shell may also use a
+  temporary cap-and-hollow fallback if the direct wall fails. No temporary
+  document features are added and the original normal direction is checked.
+  Invalid results and detailed BOP failures are rejected; general offsets
+  may still fail near small curvature radii, incompatible joints or
+  self-intersections. The actual kernel BRep tolerance can exceed the
+  requested working tolerance and is disclosed.
+- For subsequent rounding, use Campsmith Fillet directly on the new solid.
+  The workbench does not depend on Part Design command compatibility.
+
+The G2/G3 choices have been removed from the Patch, Boundary and Blend
+Curve modelling dialogs for stability. Legacy files retain their saved
+continuity values and algorithms; opening a legacy feature for editing
+requires explicitly choosing a supported G0/G1 setting before rebuilding
+through the panel. No silent continuity downgrade is performed.
+
 Toolbars are separated into Create Curve, Create Surface, and Edit Surface.
 
 ## Testing
 
-56 automated geometry/regression tests pass with the installed Linux
+The 0.9.0 baseline had 56 automated geometry/regression tests passing with the installed Linux
 FreeCAD 1.0.0 engine. They cover existing Loft and Blend Curve cases, exact
 straight-span geometry within tolerance, source positions, G1 tangent planes,
 Patch G0/G1/G2, save/reload, Stitch (separate caps, open/closed shells,
@@ -446,3 +484,25 @@ saved/reloaded sweep, and exact cylindrical Thickness at ±1 mm.
 Datum-plane Mirror is tested after a plane-placement change. Qt/Coin
 task-panel and chain-highlight smoke checks use a simulated scene graph;
 Windows FreeCAD 26.3 interactive testing is still needed.
+
+### 0.10.0 additional validation
+
+Tests cover the exact plane and complete cylinder operations, direct
+Thickness on a stitched two-face curved shell in all three directions,
+closed-shell normal reversal, solid opening selection, feature persistence,
+and Campsmith Fillet R0.5/R1.0 on the 2 mm cylindrical wall. The new
+diametric solver is tested on a backtracking spline and a
+tangent-connected three-arc profile. Separate private spoon tests
+passed the 0.0001 mm sampled curve check and detailed BOP check for
+the spline and the individual three-arc chains. A general mixed
+Boundary Surface with arbitrary internal guides remains unsupported if
+the native solver cannot satisfy the constraints.
+
+For the representative multi-patch slot-to-circle Loft, direct Offset
+Surface at both ±1 mm passed detailed BOP checking. Direct Thickness
+and temporary cap/hollow at ±1 mm did not pass the strict detailed check;
+manually sewing the offset skin and side faces also did not resolve the
+BOP failures. No invalid solid is returned by the new Thickness command.
+Complex end treatments and nonanalytic surfaces still require further
+testing, including Windows FreeCAD 26.3. Part Design Fillet/Thickness
+compatibility is not a release criterion for the standalone commands.

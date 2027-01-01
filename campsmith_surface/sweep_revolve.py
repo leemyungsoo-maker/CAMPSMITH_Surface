@@ -93,18 +93,20 @@ def axis_from_ref(ref):
 
 
 def make_revolve(profile,axis="Z",angle=360.,reverse=False,symmetric=False,ref=None):
-    if not 0.<float(angle)<=360.:raise ValueError("Angle must be greater than 0 and at most 360 degrees.")
+    limit=180. if symmetric else 360.
+    if not 0.<float(angle)<=limit:raise ValueError("Angle must be greater than zero and at most {} degrees.".format(int(limit)))
+    total=float(angle)*(2 if symmetric else 1)
     wire=single_wire(profile)
     if axis=="Selected axis":p,n=axis_from_ref(ref)
     else:p,n=V(),{"X":V(1,0,0),"Y":V(0,1,0),"Z":V(0,0,1)}[axis]
     if reverse:n=-n
-    if symmetric:wire=wire.copy();wire.rotate(p,n,-float(angle)/2)
+    if symmetric:wire=wire.copy();wire.rotate(p,n,-float(angle))
     # An edge lying on the rotation axis sweeps no face; reject explicitly
     # rather than silently omitting profile edges.
     for e in wire.Edges:
         if all((q-p).cross(n).Length<1e-7 for q in e.discretize(5)):
             raise ValueError("Remove profile segments lying on the axis; only endpoints may touch it.")
-    result=checked_surface(wire.revolve(p,n,float(angle)))
+    result=checked_surface(wire.revolve(p,n,total))
     if len(result.Faces)<len(wire.Edges):raise ValueError("Revolution lost profile edges.")
     return result
 
@@ -150,10 +152,21 @@ class SurfaceRevolve:
         obj.addProperty("App::PropertyLinkSubListGlobal","Profile","Revolve")
         obj.addProperty("App::PropertyLinkSubGlobal","AxisReference","Revolve")
         obj.addProperty("App::PropertyEnumeration","Axis","Revolve");obj.Axis=list(AXES);obj.Axis="Z"
-        obj.addProperty("App::PropertyAngle","Angle","Revolve");obj.Angle=360.
+        obj.addProperty("App::PropertyAngle","Angle","Revolve","Angle per side when symmetric; total angle otherwise.");obj.Angle=360.
+        self._angle_convention(obj,False)
         for name in ("Reversed","Symmetric"):
             obj.addProperty("App::PropertyBool",name,"Revolve")
         obj.addProperty("App::PropertyString","StatusMessage","Revolve");obj.setEditorMode("StatusMessage",1);obj.Proxy=self
+
+    @staticmethod
+    def _angle_convention(obj,migrate):
+        if "AngleConvention" not in obj.PropertiesList:
+            if migrate and obj.Symmetric:obj.Angle=obj.Angle.Value/2.
+            obj.addProperty("App::PropertyString","AngleConvention","Revolve")
+            obj.AngleConvention="PerSide";obj.setEditorMode("AngleConvention",2)
+
+    def onDocumentRestored(self,obj):
+        self._angle_convention(obj,True)
 
     def execute(self,obj):
         try:

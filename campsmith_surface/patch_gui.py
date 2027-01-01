@@ -45,12 +45,15 @@ class PatchPanel:
         for title,fn in (("Add selection",self.add_selection),("Remove",self.remove),("Clear",self.clear)):
             button=QtWidgets.QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
         layout.addLayout(row)
-        self.mode=QtWidgets.QComboBox();self.mode.addItems(PATCH_LABELS)
-        self.mode.setCurrentIndex(PATCH_MODES.index(str(obj.Continuity)))
+        self.mode=QtWidgets.QComboBox();self.mode.addItems(PATCH_LABELS[:2])
+        legacy=PATCH_MODES.index(str(obj.Continuity))
+        if legacy>=2:
+            self.mode.addItem("Legacy G2");self.mode.setCurrentIndex(2);self.mode.model().item(2).setEnabled(False)
+        else:self.mode.setCurrentIndex(legacy)
         options=QtWidgets.QFormLayout();options.addRow("Continuity",self.mode);layout.addLayout(options)
         self.join=QtWidgets.QCheckBox("Join to source surface (solid when closed)")
         self.join.setChecked(obj.JoinSource);layout.addWidget(self.join)
-        hint=QtWidgets.QLabel("Click a free edge to select its closed boundary. G1/G2 need an adjacent support face for every edge. Enable Join to close a surface in two steps.")
+        hint=QtWidgets.QLabel("Click a free edge to select its closed boundary. G1 needs an adjacent support face for every edge. Enable Join to close a surface in two steps.")
         hint.setWordWrap(True);layout.addWidget(hint)
         self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.mode.currentIndexChanged.connect(self.refresh);self.join.toggled.connect(self.refresh)
@@ -98,6 +101,8 @@ class PatchPanel:
 
     def refresh(self,*_):
         self.overlay.selected(self.refs)
+        if self.mode.currentIndex()>=2:
+            self.valid=False;self.status.setText("Legacy G2 is temporarily disabled. Choose G0/G1 to edit, or Cancel to preserve the saved setting.");return
         grouped=[]
         for obj,name in self.refs:
             existing=next((r for r in grouped if r[0]==obj),None)
@@ -151,7 +156,7 @@ class PatchViewProvider:
 
 class PatchCommand:
     def GetResources(self):
-        return {"Pixmap":icon_path("patch.svg"),"MenuText":"Patch","ToolTip":"Fill a closed boundary with G0/G1/G2 continuity; optionally join the source surface"}
+        return {"Pixmap":icon_path("patch.svg"),"MenuText":"Patch","ToolTip":"Fill a closed boundary with G0/G1 continuity; optionally join the source surface"}
     def IsActive(self):
         return App.ActiveDocument is not None and not Gui.Control.activeDialog()
     def Activated(self):

@@ -43,7 +43,9 @@ class SurfaceMotionPanel:
             self.angle=QtWidgets.QDoubleSpinBox();self.angle.setDecimals(3);self.angle.setRange(.001,360.);self.angle.setSuffix("°");self.angle.setValue(obj.Angle.Value);grid.addRow("Angle",self.angle)
             self.reverse=QtWidgets.QCheckBox("Reverse direction");self.reverse.setChecked(obj.Reversed);grid.addRow(self.reverse)
             self.symmetric=QtWidgets.QCheckBox("Symmetric angle");self.symmetric.setChecked(obj.Symmetric);grid.addRow(self.symmetric)
-            self.angle.valueChanged.connect(self.refresh);self.reverse.toggled.connect(self.refresh);self.symmetric.toggled.connect(self.refresh)
+            self.angle.valueChanged.connect(self.refresh);self.reverse.toggled.connect(self.refresh);self.symmetric.toggled.connect(self.angle_mode_changed)
+            self.angle.blockSignals(True);self.angle.setMaximum(180. if obj.Symmetric else 360.);self.angle.blockSignals(False)
+            self.angle.setToolTip("When symmetric, this is the angle on each side.")
         hint=QtWidgets.QLabel("Select the profile, then the path and optional single guide. Place the profile at the path start." if kind=="Sweep" else "Rotate the profile about a standard axis, line edge, or datum axis. Creates surfaces, not caps.")
         hint.setWordWrap(True);layout.addWidget(hint)
         self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
@@ -51,6 +53,11 @@ class SurfaceMotionPanel:
         self.sync();self.refresh()
         try:Gui.Selection.addObserver(self);self.observing=True
         except Exception:pass
+
+    def angle_mode_changed(self,*_):
+        self.angle.blockSignals(True)
+        self.angle.setMaximum(180. if self.symmetric.isChecked() else 360.)
+        self.angle.blockSignals(False);self.refresh()
 
     def combo(self,grid,label,items,value):
         w=QtWidgets.QComboBox();w.addItems(items);w.setCurrentText(value);grid.addRow(label,w);w.currentIndexChanged.connect(self.refresh);return w

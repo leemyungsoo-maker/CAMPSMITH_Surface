@@ -71,6 +71,8 @@ class SurfaceBoundary:
             if name not in obj.PropertiesList:
                 obj.addProperty("App::PropertyLinkSubList",name,"Boundary Surface",description)
 
+        obj.setEditorMode("CurvatureEdges",2)
+
         if "MaximumTolerance" not in obj.PropertiesList:
             obj.addProperty("App::PropertyLength","MaximumTolerance","Boundary result","Maximum actual BRep tolerance, not the solver target.")
             obj.setEditorMode("MaximumTolerance",1)

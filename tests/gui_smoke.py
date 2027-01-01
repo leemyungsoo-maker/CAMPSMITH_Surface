@@ -50,3 +50,14 @@ assert root.getNumChildren()==0
 s=create_sweep(doc,[(circle,[])],[(path,[])]);p=SurfaceMotionPanel(s,"Sweep");assert p.valid;p.cleanup()
 line=feat("Line",Part.makeLine(V(5,0,0),V(5,0,10)));r=create_revolve(doc,[(line,[])]);p=SurfaceMotionPanel(r,"Revolve");assert p.valid;p.cleanup()
 print("UI smoke passed, scene nodes cleaned up")
+from campsmith_surface.offset_thickness import create_wall
+from campsmith_surface.offset_thickness_gui import WallPanel
+plate=feat("Plate",Part.makePlane(10,5))
+w=create_wall(doc,"Thickness",(plate,["Face1"]))
+p=WallPanel(w,"Thickness");p.refresh();assert p.valid,p.status.text()
+p.direction.setCurrentText("Symmetric");assert p.dirty and not p.valid;p.refresh();assert p.valid
+assert abs(w.Shape.Volume-100)<1e-6
+o=create_wall(doc,"Offset",(plate,["Face1"]))
+p=WallPanel(o,"Offset");p.refresh();assert p.valid,p.status.text()
+p.reverse.setChecked(True);p.refresh();assert p.valid and abs(o.Shape.BoundBox.ZMin+1)<1e-6,(p.status.text(),o.Reversed,o.Distance.Value,o.Shape.BoundBox)
+print("Thickness and Offset Surface task panel smoke passed")

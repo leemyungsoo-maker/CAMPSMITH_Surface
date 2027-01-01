@@ -87,13 +87,16 @@ class BlendCurve:
             obj.addProperty("App::PropertyFloatConstraint",label+"Parameter","Blend Curve","Normalized edge parameter (0 to 1).")
             setattr(obj,label+"Parameter",(parameter,0.0,1.0,0.01))
             obj.addProperty("App::PropertyEnumeration",label+"Continuity","Blend Curve","Geometric continuity at this connection.")
-            setattr(obj,label+"Continuity",list(CONTINUITY));setattr(obj,label+"Continuity",CONTINUITY[1])
+            setattr(obj,label+"Continuity",list(CONTINUITY));setattr(obj,label+"Continuity",CONTINUITY[1]);obj.setEditorMode(label+"Continuity",1)
             obj.addProperty("App::PropertyFloatConstraint",label+"Magnitude","Blend Curve","Tangent size proportional to the connection distance.")
             setattr(obj,label+"Magnitude",(1.0,0.01,100.0,0.1))
             obj.addProperty("App::PropertyBool",label+"Reverse","Blend Curve","Reverse the automatic tangent direction.")
         obj.addProperty("App::PropertyString","StatusMessage","Blend Curve","Last modelling result.")
         obj.setEditorMode("StatusMessage",1)
         obj.Proxy=self
+
+    def onDocumentRestored(self,obj):
+        for prefix in ("Start","End"):obj.setEditorMode(prefix+"Continuity",1)
 
     def execute(self,obj):
         try:

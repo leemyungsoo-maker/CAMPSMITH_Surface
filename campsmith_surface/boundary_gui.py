@@ -115,7 +115,7 @@ class BoundaryPanel:
         table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         table.horizontalHeader().setSectionResizeMode(0,QtWidgets.QHeaderView.Stretch)
         table.horizontalHeader().setSectionResizeMode(1,QtWidgets.QHeaderView.Fixed)
-        sample=QtWidgets.QComboBox();sample.addItems(["G0","G1","G2"]);table.setColumnWidth(1,max(76,sample.sizeHint().width()+12))
+        sample=QtWidgets.QComboBox();sample.addItems(["G0","G1"]);table.setColumnWidth(1,max(76,sample.sizeHint().width()+12))
         table.setMaximumHeight(height);return table
 
     def sync(self):
@@ -126,13 +126,16 @@ class BoundaryPanel:
             for i,ref in enumerate(refs):
                 obj,name=ref
                 table.setItem(i,0,QtWidgets.QTableWidgetItem(obj.Label+" / "+name))
-                mode=QtWidgets.QComboBox();mode.addItems(["G0","G1"] if curve else ["G0","G1","G2"])
+                mode=QtWidgets.QComboBox();mode.addItems(["G0","G1"])
                 if curve:
                     mode.setToolTip("G1 uses a virtual support perpendicular to the curve plane.")
                     mode.setCurrentIndex(int(ref in self.curve_tangents))
                     mode.currentIndexChanged.connect(lambda value,r=ref:self.set_curve_mode(r,value))
                 else:
-                    mode.setCurrentIndex(2 if ref in self.curvatures else int(ref in self.tangents))
+                    if ref in self.curvatures:
+                        mode.addItem("Legacy G2");mode.setCurrentIndex(2)
+                        mode.model().item(2).setEnabled(False)
+                    else:mode.setCurrentIndex(int(ref in self.tangents))
                     mode.currentIndexChanged.connect(lambda value,r=ref:self.set_tangent(r,value))
                 mode.activated.connect(lambda _,row=i,t=table:t.selectRow(row))
                 table.setCellWidget(i,1,mode)
@@ -143,7 +146,6 @@ class BoundaryPanel:
         if ref in self.tangents:self.tangents.remove(ref)
         if ref in self.curvatures:self.curvatures.remove(ref)
         if value==1:self.tangents.append(ref)
-        if value==2:self.curvatures.append(ref)
         self.refresh()
 
     def update_labels(self,*_):
@@ -213,13 +215,18 @@ class BoundaryPanel:
         self.curves=[];self.edges=[];self.tangents=[];self.curvatures=[];self.curve_tangents=[];self.sync();self.refresh()
 
     def refresh(self,*_):
+        if self.curvatures:
+            self.valid=False
+            self.update_labels();self.overlay.selected(self.curves+self.edges)
+            self.status.setText("Legacy G2 is temporarily disabled. Choose G0/G1 on every legacy edge to edit, or Cancel to preserve the saved settings.")
+            return
         self.obj.BoundaryCurves=_group(self.curves);self.obj.BoundaryEdges=_group(self.edges)
         self.obj.TangentEdges=_group(self.tangents);self.obj.CurvatureEdges=_group(self.curvatures)
         self.obj.InternalCurves=_group(self.internal);self.obj.TangentCurves=_group(self.curve_tangents)
         self.update_labels();self.overlay.selected(self.curves+self.edges)
         self.doc.recompute()
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
-        self.status.setText(("Boundary surface ready — "+str(len(self.tangents)+len(self.curve_tangents))+" G1, "+str(len(self.curvatures))+" G2, "+str(len(self.internal))+" internal curve(s) verified.")
+        self.status.setText(("Boundary surface ready — "+str(len(self.tangents)+len(self.curve_tangents))+" G1, "+str(len(self.internal))+" internal curve(s) verified.")
                             if self.valid else self.obj.StatusMessage or "Choose a closed boundary.")
         if self.valid and self.obj.MaximumTolerance.Value>1e-4:
             self.status.setText(self.status.text()+"\nBRep tolerance: {:.6g} mm; check geometry before Thickness.".format(self.obj.MaximumTolerance.Value))
