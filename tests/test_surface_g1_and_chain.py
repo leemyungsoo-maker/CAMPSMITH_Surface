@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Regression for the reported copied-edge G1 error and planar Extrude pick."""
 import math
+import os
 import unittest
 import FreeCAD as App
 import Part
@@ -173,6 +174,27 @@ class G1AndChainTests(unittest.TestCase):
         mirrored.check(True)
         self.assertEqual(len(mirrored.Faces),8)
         self.assertLessEqual(mirrored.getTolerance(1),1e-4)
+
+    @unittest.skipUnless(os.environ.get("CAMPSMITH_FIVE_G1_TEST_FILE"),
+                         "Set path to the private five-edge Boundary Surface regression model.")
+    def test_reported_five_g1_edges(self):
+        from campsmith_surface.boundary import make_boundary
+        from campsmith_surface.precise_boundary import curve_surface_error
+        doc=App.openDocument(os.environ["CAMPSMITH_FIVE_G1_TEST_FILE"])
+        try:
+            refs=[(doc.getObject(o),[e]) for o,e in (
+                ("CampsmithExtrude002","Edge3"),("CampsmithSweep","Edge19"),
+                ("CampsmithTrim","Edge10"),("CampsmithExtrude001","Edge3"),
+                ("CampsmithExtrude","Edge3"))]
+            result=make_boundary([],refs,refs)
+            self.assertEqual(len(result.Edges),5)
+            self.assertTrue(result.isValid())
+            self.assertLessEqual(result.getTolerance(1),1e-4)
+            self.assertLessEqual(curve_surface_error(result,400),1e-4)
+            result.check(True)
+            for obj,name,edge in edge_records(refs):
+                _check_tangent(result,edge,_support(obj,name,edge))
+        finally:App.closeDocument(doc.Name)
 
     def test_chain_open_arc_extrude_only_coplanar_edge(self):
         supports,refs,_=self.three_surfaces()

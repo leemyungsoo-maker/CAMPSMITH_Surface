@@ -77,6 +77,21 @@ class IndependentWallTests(unittest.TestCase):
             self.assertAlmostEqual(offset.Shape.Volume,original.Volume,places=6)
             self.assertFalse(any(abs(f.CenterOfMass.z-20)<1e-7 and isinstance(f.Surface,Part.Plane)
                                  for f in fillet.Shape.Faces))
+    @unittest.skipUnless(os.environ.get("CAMPSMITH_OFFSET_G1_BREP"),
+                         "Set path to the private mirrored G1 shell regression fixture.")
+    def test_mirrored_g1_shell_negative_offset(self):
+        # User-supplied geometry is not distributed with the workbench.
+        source=Part.Shape();source.read(os.environ["CAMPSMITH_OFFSET_G1_BREP"])
+        self.assertEqual(len(source.Faces),32)
+        source.check(True)
+        result,method=build_wall(source,value=-3.,fill=True)
+        self.assertEqual(result.ShapeType,"Solid")
+        self.assertEqual(len(result.Faces),88)
+        self.assertLessEqual(result.getTolerance(1),1e-4)
+        self.assertTrue(result.isValid())
+        result.check(True)
+        source.check(True)
+
     def test_native_offset_and_fill_parity(self):
         plate=self.feature("Plate",Part.makePlane(10,15,V(0,0,4)))
         box=self.feature("Box",Part.makeBox(10,12,15))

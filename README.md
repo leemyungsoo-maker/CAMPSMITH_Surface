@@ -2,6 +2,8 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
+Version 0.15.4 — Verified pcurve recovery for filled 3D Offset and open-shell Thickness, automatic Sweep direction from either open-path endpoint, exact multi-edge Patch preselection, and refined constrained graph fallback for compatible all-G1 Boundary Surface loops.
+
 Version 0.15.3 — More accurate multi-edge G1 Boundary Surface filling, with independent geometry and BOP checks and bounded pcurve reconciliation after Stitch. Set continuity for selected boundary rows in one operation. Mirror multiple sources in one command into separate linked features. Includes tangent-chain Fillet selection and improved Full Round on eligible segmented circular rims.
 
 Version 0.15.2 — Exact Full Round for verified constant-width capsule rims, including filled 3D Offset solids with spline/offset walls. Rebuild the complete lip with an analytic semicircular sweep at the computed radius and validate the solid and G1 seam continuity. Add exact concave plane/cylinder junction Fillet recovery and regression coverage for complex intersections.
@@ -374,7 +376,7 @@ Loft interpolates between section profiles (with an optional two-rail mode). Swe
 
 ## Patch
 
-1. Preselect the closed boundary and click **Patch**, or open Patch and use **Add selection** to pick the boundary.
+1. Preselect the closed boundary and click **Patch**, or open Patch and use **Add selection** to pick the boundary. Multiple explicit picks before activation are registered exactly, without connected-edge expansion; Chain Selection is automatically unchecked for that task only. Single-edge preselection retains the normal chain behavior.
 2. With Chain Selection on, clicking a naked shell edge selects only its
    connected free-boundary loop, not the other end or internal seams.
 3. Choose **G0** or **G1** and inspect the
@@ -551,7 +553,7 @@ the final surface, sampled G1, the 0.0001 mm tolerance and BOPCheck.
 Incompatible constraints or non-graph geometry may still fail; G1 is
 never silently reduced to G0. Stitch reconciles measured pcurve
 tolerances on copies only, within the existing sewing tolerance.
-The fallback may take longer than native filling.
+The fallback may take longer than native filling. A second, denser graph fit can follow the trimmed native interior more closely when both positional and tangent constraints are difficult to satisfy.
 
 Boundary Curves and Boundary Edges have equal-height lists. Row numbers
 show selection order within each list, with curves numbered first and edges
@@ -635,7 +637,10 @@ are not supported. Existing saved Boundary Surface G1 properties are retained.
 path and, optionally, a guide rail. Preselected curves are assigned to
 Profiles; assign Path and Guide explicitly in the task. The Profiles
 button appends selected sections, and Remove removes selected source rows.
-For an open path, one profile must be at the path start. Open straight
+For an open path, one profile must be at either endpoint. Sweep automatically
+orients the path (and optional guide) from the compatible profile endpoint,
+without changing the source geometry. Reverse path remains a direction
+preference when both directions are possible. Open straight
 sketch sections use the sketch plane, not an intersection with the line
 itself. A standalone offset straight section is also supported when its
 transverse station is unique. A single section on a closed path uses its
@@ -818,7 +823,14 @@ No Part Design Body or BaseFeature is required.
 - Both expose signed distance (default +1 mm), Skin/Pipe/RectoVerso mode,
   Arc/Tangent/Intersection join, optional intersection/self-intersection,
   tolerance (the native Part Offset default of 0.0000001 mm for new 3D Offset features, 0.0001 mm for Thickness) and optional Refine (off by default). Existing features retain their saved tolerance.
-  Kernel support depends on the source geometry and FreeCAD/OCCT version.
+  For open Skin/Arc offsets with detected curve-on-surface errors on spline
+  offset faces, a targeted repair reconstructs inaccurate trim boundaries
+  on the same support surfaces, without changing the specified distance.
+  Repaired results must preserve their topology and pass BOPCheck within
+  a 0.0001 mm repair budget (or the explicitly specified larger tolerance).
+  Complex repaired offsets can take longer. Other geometries retain the
+  native calculation path. Kernel support depends on the source geometry
+  and FreeCAD/OCCT version.
 - **Auto preview** is enabled by default: selection and parameter changes
   recalculate after a short pause, once input picking is finished. Disable
   it for expensive models and use **Update preview** or OK to calculate.

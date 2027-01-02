@@ -42,6 +42,32 @@ def boundary_chain(obj,seed,tol=1e-6):
     return ["Edge"+str(j+1) for j in sorted(seen)]
 
 
+def boundary_selection(entries,chain=True,prefer_explicit=False):
+    """Resolve boundary picks; a multi-pick at activation is explicit.
+
+    Separate source edges may form the intended loop even though each
+    source has more connected free edges. Never expand a multi-selection
+    captured before command activation. Once the panel is open its Chain
+    Selection checkbox controls subsequent picks normally.
+    """
+    picks=[]
+    for obj,sub,_ in entries:
+        if not hasattr(obj,"Shape"):continue
+        if sub.startswith("Edge"):names=[sub]
+        elif not sub and not obj.Shape.Faces:
+            names=["Edge"+str(i+1) for i in range(len(obj.Shape.Edges))]
+        else:continue
+        if names and not any(obj==o and sub==n for o,n,_ in picks):
+            picks.append((obj,sub,names))
+    if prefer_explicit and len(picks)>1:chain=False
+    refs=[]
+    for obj,sub,names in picks:
+        if sub and chain:names=boundary_chain(obj,sub)
+        for name in names:
+            if (obj,name) not in refs:refs.append((obj,name))
+    return refs,chain
+
+
 def edge_records(refs):
     records=[]
     for obj,names in refs:
@@ -331,7 +357,7 @@ def constrained_filling(wire,edges,supports,orders,internal=(),precise_g1=False)
         except ValueError:pass
     errors=[]
     precise_g1=precise_g1 and not internal and len(edges)>=4 and any(orders) and max(orders)==1
-    graph_tried=False
+    graph_tried=False;refined_graph_tried=False;graph_guide=None
     # First use the original resolution, then a denser approximation only
     # if a G1/G2 solution needs refinement. Never downgrade continuity.
     settings=[(25,3,8,12,bound,supports)]
@@ -383,8 +409,15 @@ def constrained_filling(wire,edges,supports,orders,internal=(),precise_g1=False)
                 try:verify_face(face,edges,supports,orders,BOUNDARY_TOL)
                 except Exception:
                     if not graph_tried:
-                        graph_tried=True
+                        graph_tried=True;graph_guide=face
                         exact=graph_filling(edges,supports,orders,face,BOUNDARY_TOL,TANGENT_TOL)
+                        if exact is not None:return exact
+                    elif not refined_graph_tried:
+                        # A higher-resolution graph fit tracks the
+                        # original native guide's trimmed interior when
+                        # the smaller representation cannot satisfy G1.
+                        refined_graph_tried=True
+                        exact=graph_filling(edges,supports,orders,graph_guide,BOUNDARY_TOL,TANGENT_TOL,refined=True)
                         if exact is not None:return exact
                     raise
             return face

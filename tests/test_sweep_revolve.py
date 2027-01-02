@@ -53,6 +53,38 @@ class MotionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"start plane"):
             make_sweep([(sketch,[])],[(straight,[])])
 
+    def test_open_path_auto_direction_at_either_endpoint(self):
+        # Multi-edge path, like the reported open sketch with rounded corners.
+        arc=Part.Arc(V(0,0,10),V(0,5.857864376,24.142135624),V(0,20,30)).toShape()
+        wire=Part.Wire([Part.makeLine(V(),V(0,0,10)),arc,
+                        Part.makeLine(V(0,20,30),V(0,35,30))])
+        path=self.feature("OpenPath",wire)
+        original=path.Shape.copy()
+        for endpoint in (V(),V(0,35,30)):
+            normal=V(0,0,1) if endpoint.z==0 else V(0,1,0)
+            placement=A.Placement(endpoint,A.Rotation(V(0,0,1),normal))
+            arc_profile=self.feature("OpenArc",Part.Arc(
+                placement.multVec(V(0,0,0)),placement.multVec(V(2,1,0)),
+                placement.multVec(V(3,3,0))).toShape())
+            offset=self.feature("OffsetLine",Part.makeLine(
+                placement.multVec(V(2,4,0)),placement.multVec(V(6,4,0))))
+            sketch=self.doc.addObject("Sketcher::SketchObject","OffsetSketch")
+            sketch.addGeometry(Part.LineSegment(V(2,4,0),V(6,4,0)),False)
+            sketch.Placement=placement
+            circle=self.feature("Circle",Part.makeCircle(2,endpoint,normal))
+            self.doc.recompute()
+            for p in (arc_profile,offset,sketch,circle):
+                o=create_sweep(self.doc,[(p,[])],[(path,[])])
+                for reverse in (False,True):
+                    o.ReversePath=reverse;o.touch();self.doc.recompute()
+                    self.assertEqual(o.StatusMessage,"OK",(endpoint,p.Name,reverse))
+                    self.assertTrue(o.Shape.isValid());self.assertFalse(o.Shape.Solids)
+                    self.assertLess(max(Part.Vertex(pt).distToShape(o.Shape)[0]
+                                        for pt in p.Shape.Edges[0].discretize(21)),1e-4)
+                    self.assertAlmostEqual(path.Shape.Length,original.Length,places=7)
+                    self.assertLess((path.Shape.OrderedVertexes[0].Point-original.OrderedVertexes[0].Point).Length,1e-7)
+                self.doc.removeObject(o.Name)
+
     def test_variable_offset_open_sections(self):
         straight=self.feature("Straight",Part.makeLine(V(),V(0,0,20)))
         curve=Part.Arc(V(),V(0,5.857864376,14.142135624),V(0,20,20)).toShape()
@@ -128,7 +160,9 @@ class MotionTests(unittest.TestCase):
         o=create_sweep(self.doc,[(p,[])],[(l,[])],[(g,[])])
         o.GuideMode="Contact on border";self.doc.recompute()
         self.assertEqual(o.StatusMessage,"OK");self.assertAlmostEqual(o.Shape.Area,200*math.pi,places=5)
-        p.Placement.Base=V(0,0,20);o.ReversePath=True;self.doc.recompute()
+        p.Placement.Base=V(0,0,20);self.doc.recompute()
+        self.assertEqual(o.StatusMessage,"OK");self.assertAlmostEqual(o.Shape.Area,200*math.pi,places=5)
+        o.ReversePath=True;self.doc.recompute()
         self.assertEqual(o.StatusMessage,"OK")
         with tempfile.TemporaryDirectory() as tmp:
             path=os.path.join(tmp,"motion.FCStd");self.doc.saveAs(path);name=o.Name
@@ -176,7 +210,12 @@ class MotionTests(unittest.TestCase):
             self.assertLess(max(Part.Vertex(p).distToShape(shape)[0] for p in e.discretize(31)),1e-4)
         duplicate=self.feature("SameStation",Part.makeLine(V(-4,0,10),V(4,0,10)))
         with self.assertRaisesRegex(ValueError,"different path stations"):make_sweep(refs+[(duplicate,[])],[(path,[])])
-        with self.assertRaisesRegex(ValueError,"start of the path"):make_sweep(refs[1:],[(path,[])])
+        # The opposite endpoint is valid too; two interior stations are not.
+        auto=make_sweep(refs[1:],[(path,[])],guide=[(guide,[])],guide_mode="Contact on border")
+        self.assertTrue(auto.isValid())
+        interior=self.feature("Interior",Part.makeLine(V(-2,0,15),V(4,0,15)))
+        with self.assertRaisesRegex(ValueError,"start of the path"):
+            make_sweep([refs[1],(interior,[])],[(path,[])])
         missed=self.feature("OffPath",Part.makeCircle(2,V(0,0,25)))
         with self.assertRaisesRegex(ValueError,"exactly one station"):make_sweep([(self.feature("StartCircle",Part.makeCircle(3)),[]),(missed,[])],[(path,[])])
         with self.assertRaisesRegex(ValueError,"all closed"):make_sweep(refs+[(missed,[])],[(path,[])])

@@ -116,10 +116,10 @@ def verify_face(face,edges,supports,orders,tolerance):
     face.check(True)
 
 
-def graph_filling(edges,supports,orders,guide,tolerance,tangent_tol):
+def graph_filling(edges,supports,orders,guide,tolerance,tangent_tol,refined=False):
     if len(edges)<4 or not any(orders) or any(o>1 for o in orders):return None
     # Centering makes the fit independent of the world's coordinate origin.
-    ps,np0,ns=_samples(edges,supports,orders,120)
+    ps,np0,ns=_samples(edges,supports,orders,240 if refined else 120)
     center=ps.mean(axis=0);ps-=center;np0-=center
     _,_,vs=np.linalg.svd(ns,full_matrices=False)
     _,_,position_axes=np.linalg.svd(ps,full_matrices=False)
@@ -143,7 +143,12 @@ def graph_filling(edges,supports,orders,guide,tolerance,tangent_tol):
     ap=np.array([tuple(guide.valueAt(a+(b-a)*i/24,c+(d-c)*j/24))
                  for i in range(25) for j in range(25)])-center
     auv=(ap@frame-lo)/span
-    mask=np.all((auv>.02)&(auv<.98),axis=1);auv=auv[mask];az=ap[mask]@w
+    mask=np.all((auv>.02)&(auv<.98),axis=1)
+    if refined:
+        # A high-density graph must follow the actual trimmed interior,
+        # not an extrapolation outside the native filling face.
+        mask &= np.array([guide.isInside(App.Vector(*(point+center)),1e-5,True) for point in ap])
+    auv=auv[mask];az=ap[mask]@w
     if len(az)<20:return None
     dense,dn,dnorm=_samples(edges,supports,orders,400)
     dense-=center;dn-=center
@@ -151,21 +156,31 @@ def graph_filling(edges,supports,orders,guide,tolerance,tangent_tol):
     # Try the smaller representation first, then a finer fit. Use
     # dimensionless slope weights scaled to the size of the input.
     scale=max(span)/100.
-    for n,dw in ((22,.01),(30,.01),(34,.006)):
+    for n,dw in (((58,.012),) if refined else ((22,.01),(30,.01),(34,.006))):
         try:
-            p=5;ks=np.linspace(0,1,n-p+1);mult=[p+1]+[1]*(len(ks)-2)+[p+1];k=np.repeat(ks,mult)
+            p=7 if refined else 5;ks=np.linspace(0,1,n-p+1);mult=[p+1]+[1]*(len(ks)-2)+[p+1];k=np.repeat(ks,mult)
             B=_matrix(uv,k,p)
             D1=_tensor(_derivative(nuv[:,0],k,p),_basis(nuv[:,1],k,p))/span[0]
             D2=_tensor(_basis(nuv[:,0],k,p),_derivative(nuv[:,1],k,p))/span[1]
             diff=np.diff(np.eye(n),n=2,axis=0)
             reg=np.concatenate([np.kron(diff,np.eye(n)),np.kron(np.eye(n),diff)])
-            weight=dw*scale;regular=1e-5
-            C=np.concatenate([B,D1*weight,D2*weight,_matrix(auv,k,p)*regular,reg*regular])
-            y=np.concatenate([z,der[:,0]*weight,der[:,1]*weight,az*regular,np.zeros(len(reg))])
-            coeff=np.linalg.lstsq(C,y,rcond=1e-12)[0]
+            weight=dw*scale;regular=1e-5;guide_weight=.001 if refined else regular
+            C=np.concatenate([B,D1*weight,D2*weight,_matrix(auv,k,p)*guide_weight,reg*regular])
+            y=np.concatenate([z,der[:,0]*weight,der[:,1]*weight,az*guide_weight,np.zeros(len(reg))])
+            if refined:
+                # A denser, degree-seven representation resolves steep
+                # boundary-normal changes. The positive diagonal protects
+                # the least-squares normal equations; the geometric checks
+                # below, not the algebraic residual, determine acceptance.
+                normal=C.T@C
+                normal.flat[::len(normal)+1]+=1e-12
+                coeff=np.linalg.solve(normal,C.T@y)
+            else:
+                coeff=np.linalg.lstsq(C,y,rcond=1e-12)[0]
             if not np.all(np.isfinite(coeff)) or max(abs(coeff))>6*max(span):continue
             # Reserve margin for constructing the pcurve and sewing.
-            if max(abs(_matrix(duv,k,p)@coeff-dense@w))>tolerance*.5:continue
+            if max(abs(_matrix(duv,k,p)@coeff-dense@w))>tolerance*(.75 if refined else .5):continue
+            if refined and max(abs(_matrix(auv,k,p)@coeff-az))>max(.02,max(span)*.001):continue
             g=[sum(k[i+1:i+p+1])/p for i in range(n)]
             poles=[[App.Vector(*(center+u*(lo[0]+i*span[0])+v*(lo[1]+j*span[1])+w*coeff[ii*n+jj]))
                     for jj,j in enumerate(g)] for ii,i in enumerate(g)]

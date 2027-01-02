@@ -8,25 +8,17 @@ from .selection_preview import ChainOverlay,flatten_refs
 from .input_selection import InputSelection,selected_entries,recompute_preview
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .loft import normalize_refs
-from .patch import PATCH_MODES,PATCH_LABELS,boundary_chain,create_patch
+from .patch import PATCH_MODES,PATCH_LABELS,boundary_chain,boundary_selection,create_patch
 
 
 def selected_boundary(doc,exclude=None,chain=True,entries=None):
-    refs=[]
-    for obj,sub,_ in selected_entries(doc,exclude) if entries is None else entries:
-        if not hasattr(obj,"Shape"):continue
-        if sub.startswith("Edge"):names=boundary_chain(obj,sub) if chain else [sub]
-        elif not sub and not obj.Shape.Faces:names=["Edge"+str(i+1) for i in range(len(obj.Shape.Edges))]
-        else:continue
-        for n in names:
-            if (obj,n) not in refs:refs.append((obj,n))
-    return refs
+    return boundary_selection(selected_entries(doc,exclude) if entries is None else entries,chain)[0]
 
 
 class PatchPanel:
     def __init__(self,obj):
         self.obj,self.doc=obj,obj.Document
-        self.finished=False;self.observing=False;self.overlay=ChainOverlay()
+        self.finished=False;self.observing=False;self.overlay=ChainOverlay();self._prefilling=False
         self.inputs=InputSelection(self,lambda _:self.removePreselection())
         self.refs=[(source,n) for source,names in obj.Boundary for n in names if n]
         self.form=QtWidgets.QWidget();self.form.setWindowTitle("Surface Patch")
@@ -52,7 +44,7 @@ class PatchPanel:
         options=QtWidgets.QFormLayout();options.addRow("Continuity",self.mode);layout.addLayout(options)
         self.join=QtWidgets.QCheckBox("Join to source surface (solid when closed)")
         self.join.setChecked(obj.JoinSource);layout.addWidget(self.join)
-        hint=QtWidgets.QLabel("Click Add selection, then a free edge to select its closed boundary. G1 needs an adjacent support face for every edge. Enable Join to close a surface in two steps.")
+        hint=QtWidgets.QLabel("Preselect multiple edges to use them exactly, or use Chain Selection to pick a connected free boundary. G1 needs an adjacent support face for every edge. Enable Join to close a surface in two steps.")
         hint.setWordWrap(True);layout.addWidget(hint)
         self.status=StatusLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.mode.currentIndexChanged.connect(self.refresh);self.join.toggled.connect(self.refresh)
@@ -83,8 +75,15 @@ class PatchPanel:
 
     def add_selection(self):self.inputs.request("boundary")
 
+    def prefill(self,entries):
+        self._prefilling=True
+        try:return self.inputs.prefill("boundary",entries)
+        finally:self._prefilling=False
+
     def register(self,entries):
-        return self.add_refs(selected_boundary(self.doc,self.obj,self.chain.isChecked(),entries))
+        refs,chain=boundary_selection(entries,self.chain.isChecked(),prefer_explicit=self._prefilling)
+        self.chain.setChecked(chain)
+        return self.add_refs(refs)
 
     def remove(self):
         for row in sorted([self.list.row(item) for item in self.list.selectedItems()],reverse=True):
@@ -162,7 +161,7 @@ class PatchCommand:
         try:
             obj=create_patch(doc);PatchViewProvider(obj.ViewObject)
             panel=PatchPanel(obj)
-            panel.inputs.prefill("boundary",initial)
+            panel.prefill(initial)
             Gui.Control.showDialog(panel)
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith Surface Patch: "+str(exc)+"\n")

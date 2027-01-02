@@ -73,6 +73,7 @@ def build_wall(source,names=(),kind="Offset",value=1.,tolerance=None,
     if mode not in MODES or join not in JOINS:raise ValueError("Invalid offset mode or join.")
     source,faces=_source_geometry(source,names)
     m,j=MODES.index(mode),JOINS.index(join)
+    repaired=False
     if kind=="Thickness" and source.Solids:
         if len(source.Solids)!=1 or len(source.Faces)!=len(source.Solids[0].Faces):
             raise ValueError("Select one solid, not a mixed compound.")
@@ -92,12 +93,24 @@ def build_wall(source,names=(),kind="Offset",value=1.,tolerance=None,
         method="Filled surface offset" if filled else "3D offset"
         requires_solid=filled
     r=_validate_result(r,requires_solid)
+    # The native offset can be BRep-valid yet contain incorrect pcurves.
+    # Restrict the recovery to open Skin/Arc source surfaces.
+    if not source.Solids and m==0 and j==0 and not intersection and not self_intersection:
+        from .offset_repair import repair_offset_result
+        try:r,repaired=repair_offset_result(input_shape,r,tolerance)
+        except Exception as exc:
+            raise ValueError("Offset curve-on-surface repair failed: "+str(exc).splitlines()[0]) from exc
+        if repaired:method+=" / verified pcurve repair"
     if refine:
         try:
             clean=_validate_result(r.removeSplitter(),requires_solid)
             before=r.Volume if r.Solids else r.Area
             after=clean.Volume if clean.Solids else clean.Area
             if len(clean.Solids)==len(r.Solids) and abs(before-after)<=max(1e-5,abs(before)*1e-7):
+                if repaired:
+                    clean.check(True)
+                    if clean.getTolerance(1)>max(1e-4,tolerance):
+                        raise ValueError("Refine exceeded the verified offset tolerance.")
                 r=clean;method+=" / refined"
         except Exception:pass  # native result still valid; optional cleanup
     return r,method

@@ -6,7 +6,7 @@ import FreeCAD as App
 import Part
 import Sketcher
 from campsmith_surface.patch import (PATCH_MODES,make_patch,create_patch,
-                                    boundary_chain,free_edge_indices)
+                                    boundary_chain,boundary_selection,free_edge_indices)
 from campsmith_surface.loft import create_loft
 from campsmith_surface.thickness_check import capped_loft,check_thickness
 V=App.Vector
@@ -41,6 +41,28 @@ class PatchThicknessTests(unittest.TestCase):
         self.assertTrue(make_patch(e).isValid())
         with self.assertRaises(ValueError):make_patch(e[:2])
         with self.assertRaises(ValueError):make_patch([Part.makeCircle(5)],PATCH_MODES[1])
+
+    def test_explicit_preselected_open_edges_do_not_expand_to_tails(self):
+        a=self.feature(Part.makePolygon([V(-5,0,0),V(0,0,0),V(10,0,0),V(10,10,0)]))
+        b=self.feature(Part.makePolygon([V(10,10,0),V(0,10,0),V(0,0,0),V(-5,-5,0)]))
+        entries=[(a,"Edge2",None),(a,"Edge3",None),(b,"Edge1",None),(b,"Edge2",None)]
+        expanded,chain=boundary_selection(entries,True)
+        self.assertTrue(chain);self.assertEqual(len(expanded),6)
+        refs,chain=boundary_selection(entries,True,prefer_explicit=True)
+        self.assertFalse(chain);self.assertEqual(refs,[(o,n) for o,n,_ in entries])
+        patch=create_patch(self.doc,[(a,["Edge2","Edge3"]),(b,["Edge1","Edge2"])])
+        self.doc.recompute()
+        self.assertEqual(patch.StatusMessage,"OK")
+        self.assertAlmostEqual(patch.Shape.Area,100.,places=6)
+        patch.Shape.check(True)
+        # One pick still uses the connected boundary, and manual off remains off.
+        refs,chain=boundary_selection(entries[:1],True,prefer_explicit=True)
+        self.assertTrue(chain);self.assertEqual(len(refs),3)
+        refs,chain=boundary_selection(entries[:1],False,prefer_explicit=True)
+        self.assertFalse(chain);self.assertEqual(refs,[(a,"Edge2")])
+        # One whole wire plus one explicit edge also counts as multiple picks.
+        refs,chain=boundary_selection([(a,"",None),(b,"Edge1",None)],True,prefer_explicit=True)
+        self.assertFalse(chain);self.assertEqual(len(refs),4)
 
     def test_supported_g1_g2_flat_frame(self):
         outer=Part.makePolygon([V(-10,-10,0),V(10,-10,0),V(10,10,0),V(-10,10,0),V(-10,-10,0)])

@@ -42,6 +42,7 @@ class SurfaceMotionPanel:
             self.guide_mode=self.combo(grid,"Guide mode",GUIDE_MODES,str(obj.GuideMode))
             self.correct=QtWidgets.QCheckBox("Align section normal to path");self.correct.setChecked(obj.CorrectSection);grid.addRow(self.correct)
             self.reverse=QtWidgets.QCheckBox("Reverse path");self.reverse.setChecked(obj.ReversePath);grid.addRow(self.reverse)
+            self.reverse.setToolTip("Prefer the reverse direction when both directions are possible. A profile at either end of an open path is detected automatically.")
             self.correct.toggled.connect(self.refresh);self.reverse.toggled.connect(self.refresh)
         else:
             self.axis=self.combo(grid,"Axis",AXES,str(obj.Axis))
@@ -54,7 +55,7 @@ class SurfaceMotionPanel:
             self.angle.valueChanged.connect(self.refresh);self.reverse.toggled.connect(self.refresh);self.symmetric.toggled.connect(self.angle_mode_changed)
             self.angle.blockSignals(True);self.angle.setMaximum(180. if obj.Symmetric else 360.);self.angle.blockSignals(False)
             self.angle.setToolTip("When symmetric, this is the angle on each side.")
-        hint=QtWidgets.QLabel("Select open or closed profile(s), one connected path, and optional guide. For an open path, one profile must be at its start. A single profile on a closed path defines its start automatically." if kind=="Sweep" else "Rotate the profile about a standard axis, line edge, or datum axis. Creates surfaces, not caps.")
+        hint=QtWidgets.QLabel("Select open or closed profile(s), one connected path, and optional guide. For an open path, one profile must be at either endpoint; direction is detected automatically. A single profile on a closed path defines its start automatically." if kind=="Sweep" else "Rotate the profile about a standard axis, line edge, or datum axis. Creates surfaces, not caps.")
         hint.setWordWrap(True);layout.addWidget(hint)
         self.status=StatusLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.chain.toggled.connect(self.clear_hover)

@@ -107,6 +107,18 @@ try:
     assert p.refs==[(curved,["Face1"])] and p.valid and "center normal" in p.status.text(),p.status.text()
     p.reverse.setChecked(True);assert p.valid and p.obj.Reversed;close(p)
     p=open_cmd("Patch",(p0,""));assert p.refs and p.valid,p.status.text();close(p)
+    a_open=feature("OpenBoundaryA",Part.makePolygon([V(-5,0,0),V(0,0,0),V(10,0,0),V(10,10,0)]))
+    b_open=feature("OpenBoundaryB",Part.makePolygon([V(10,10,0),V(0,10,0),V(0,0,0),V(-5,-5,0)]))
+    doc.recompute()
+    explicit=[(a_open,"Edge2"),(a_open,"Edge3"),(b_open,"Edge1"),(b_open,"Edge2")]
+    p=open_cmd("Patch",*explicit)
+    assert not p.chain.isChecked() and p.refs==explicit and p.valid,p.status.text()
+    assert abs(p.obj.Shape.Area-100)<1e-6
+    close(p)
+    p=open_cmd("Patch",(a,"Edge1"))
+    assert p.chain.isChecked() and len(p.refs)==4 and p.valid,p.status.text()
+    close(p)
+
     p=open_cmd("Boundary",(p0,""));assert p.obj.BoundaryCurves;close(p)
     p=open_cmd("Boundary",*((a,"Edge"+str(i)) for i in range(1,5)))
     assert p.valid and len(p.edges)==4,p.status.text()

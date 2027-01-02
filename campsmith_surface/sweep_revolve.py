@@ -233,6 +233,27 @@ def _rebase_closed_path(spine,point):
     return w
 
 
+def _start_section_error(section,plane,spine):
+    """Test the existing start-plane rule at the supplied wire direction."""
+    start=spine.OrderedVertexes[0].Point
+    linear=_linear_section(section)
+    if plane is None and linear:plane=_transverse_start_plane(section,spine,start)
+    if plane is not None:
+        if abs((start-plane.Position).dot(unit(plane.Axis)))>STATION_TOL:
+            return "Place the section on the start plane of the path."
+    elif distance(start,section)>STATION_TOL:
+        if linear:
+            return "An offset straight section needs its sketch plane at the path start, or a transverse line in the start plane."
+        return "A nonplanar section must touch the start of the path."
+    return None
+
+
+def _reverse_wire(wire):
+    result=wire.copy()
+    result.reverse()
+    return result
+
+
 def make_sweep(profile,path,orientation=ORIENTATIONS[0],transition=TRANSITIONS[0],
                correction=False,guide=None,guide_mode=GUIDE_MODES[0]):
     sections,planes=sweep_sections(profile,with_planes=True)
@@ -240,7 +261,7 @@ def make_sweep(profile,path,orientation=ORIENTATIONS[0],transition=TRANSITIONS[0
                              single_wire(guide) if guide else None,guide_mode,planes)
 
 
-def _make_sweep_wires(sections,spine,orientation,transition,correction,rail,guide_mode,planes=None):
+def _make_sweep_wires(sections,spine,orientation,transition,correction,rail,guide_mode,planes=None,prefer_contact=True):
     if not sections or any(s.isNull() for s in sections) or spine.Length<1e-7:raise ValueError("Empty section or path.")
     if orientation not in ORIENTATIONS or transition not in TRANSITIONS:raise ValueError("Invalid sweep options.")
     start=spine.OrderedVertexes[0].Point
@@ -258,27 +279,41 @@ def _make_sweep_wires(sections,spine,orientation,transition,correction,rail,guid
                 rail=_rebase_closed_path(rail,rail_station)
         start=spine.OrderedVertexes[0].Point
     if len(sections)==1:
-        # Preserve the original single-profile start rule, including closed
-        # paths and cases where the path lies inside a closed section.
         section=sections[0];plane=planes[0]
-        if plane is None and _linear_section(section):plane=_transverse_start_plane(section,spine,start)
-        if plane is not None:
-            if abs((start-plane.Position).dot(unit(plane.Axis)))>1e-4:
-                raise ValueError("Place the section on the start plane of the path (reverse the path if needed).")
-        elif distance(start,section)>STATION_TOL:
-            if _linear_section(section):
-                raise ValueError("An offset straight section needs its sketch plane at the path start, or a transverse line in the start plane.")
-            raise ValueError("A nonplanar section must touch the start of the path.")
+        error=_start_section_error(section,plane,spine)
+        if not spine.isClosed():
+            # Auto-orient only from a compatible endpoint. If both fit,
+            # prefer a unique actual contact in automatic mode; otherwise
+            # keep the requested direction (including manual Reverse path).
+            end=spine.OrderedVertexes[-1].Point
+            unique_end_contact=(prefer_contact and
+                distance(end,section)<=STATION_TOL and distance(start,section)>STATION_TOL)
+            if error is not None or unique_end_contact:
+                candidate=_reverse_wire(spine)
+                if _start_section_error(section,plane,candidate) is None:
+                    spine=candidate
+                    if rail:rail=_reverse_wire(rail)
+                    start=spine.OrderedVertexes[0].Point
+                    error=None
+        if error is not None:raise ValueError(error+" For an open path, place the section at either endpoint.")
         start_section=section
     else:
         if len({s.isClosed() for s in sections})!=1:
             raise ValueError("All variable sweep profiles must be open or all closed.")
         stations=[_station(section,spine,plane) for section,plane in zip(sections,planes)]
-        if any((p-q).Length<=1e-4 for i,p in enumerate(stations) for q in stations[:i]):
+        if any((p-q).Length<=STATION_TOL for i,p in enumerate(stations) for q in stations[:i]):
             raise ValueError("Variable sweep profiles must occupy different path stations.")
-        first=[i for i,p in enumerate(stations) if (p-start).Length<=1e-4]
+        first=[i for i,p in enumerate(stations) if (p-start).Length<=STATION_TOL]
+        if not first and not spine.isClosed():
+            end=spine.OrderedVertexes[-1].Point
+            last=[i for i,p in enumerate(stations) if (p-end).Length<=STATION_TOL]
+            if len(last)==1:
+                spine=_reverse_wire(spine)
+                if rail:rail=_reverse_wire(rail)
+                start=spine.OrderedVertexes[0].Point
+                first=last
         if len(first)!=1:
-            raise ValueError("One profile must be placed at the start of the path (or reverse the path).")
+            raise ValueError("One profile must be placed at the start of the path (either endpoint for an open path).")
         start_section=sections[first[0]]
     if rail and guide_mode not in GUIDE_MODES:raise ValueError("Invalid guide mode.")
     if rail and guide_mode=="Contact on border" and distance(rail.OrderedVertexes[0].Point,start_section)>1e-4:
@@ -352,7 +387,8 @@ class SurfaceSweep:
         for name,values in (("Orientation",ORIENTATIONS),("Transition",TRANSITIONS),("GuideMode",GUIDE_MODES)):
             obj.addProperty("App::PropertyEnumeration",name,"Sweep");setattr(obj,name,list(values))
         obj.addProperty("App::PropertyBool","CorrectSection","Sweep")
-        obj.addProperty("App::PropertyBool","ReversePath","Sweep")
+        obj.addProperty("App::PropertyBool","ReversePath","Sweep",
+                        "Prefer the reversed path direction when either direction is valid. Open paths automatically start at the compatible profile endpoint.")
         obj.addProperty("App::PropertyString","StatusMessage","Sweep");obj.setEditorMode("StatusMessage",1)
         obj.Proxy=self
 
@@ -379,7 +415,7 @@ def _sweep_reversed(obj,spine):
     if rail:rail.reverse()
     sections,planes=sweep_sections(obj.Profile,with_planes=True)
     return _make_sweep_wires(sections,spine,str(obj.Orientation),str(obj.Transition),obj.CorrectSection,
-                             rail,str(obj.GuideMode),planes)
+                             rail,str(obj.GuideMode),planes,prefer_contact=False)
 
 
 class SurfaceRevolve:
