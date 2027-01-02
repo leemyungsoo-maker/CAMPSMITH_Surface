@@ -49,7 +49,8 @@ def make_boundary(curves,edges,tangents=(),curvatures=(),internal=(),curve_tange
         raise ValueError("Internal Curves must be sketches or standalone curves.")
     if any(_same_geometry(e,b) for _,_,e in inner for b in wire_edges):
         raise ValueError("An internal curve cannot also be a boundary edge.")
-    return constrained_filling(wire,wire_edges,supports,orders,[e for _,_,e in inner])
+    return constrained_filling(wire,wire_edges,supports,orders,[e for _,_,e in inner],
+                               precise_g1=bool(curve_keys) or all(o==1 for o in orders))
 
 
 class SurfaceBoundary:

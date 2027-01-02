@@ -148,6 +148,32 @@ class G1AndChainTests(unittest.TestCase):
         # arbitrary open boundaries, but native offset is also exercised.
         self.assertTrue(stitch.Shape.isValid())
 
+    def test_six_g1_boundaries_stitch_and_mirror(self):
+        from campsmith_surface.precise_boundary import curve_surface_error
+        from campsmith_surface.edit import mirror_shape
+        from campsmith_surface.stitch import stitch_shapes
+        from campsmith_surface.patch import curve_support
+        supports,refs,curves=self.three_surfaces()
+        obj=create_boundary(self.doc,curves,refs,refs,curve_tangents=curves)
+        self.doc.recompute()
+        self.assertEqual(obj.StatusMessage,"OK")
+        obj.Shape.check(True)
+        self.assertLessEqual(obj.Shape.getTolerance(1),1e-4)
+        self.assertLessEqual(curve_surface_error(obj.Shape),1e-4)
+        for o,n,e in edge_records(curves):
+            _check_tangent(obj.Shape,e,curve_support(o,e))
+        for o,n,e in edge_records(refs):
+            _check_tangent(obj.Shape,e,_support(o,n,e))
+        stitch=create_stitch(self.doc,supports+[obj]);self.doc.recompute()
+        self.assertEqual(stitch.StatusMessage,"OK")
+        stitch.Shape.check(True)
+        self.assertEqual(len(stitch.Shape.Faces),4)
+        self.assertLessEqual(stitch.Shape.getTolerance(1),1e-4)
+        mirrored,_,_=stitch_shapes([stitch.Shape,mirror_shape(stitch.Shape,"YZ")])
+        mirrored.check(True)
+        self.assertEqual(len(mirrored.Faces),8)
+        self.assertLessEqual(mirrored.getTolerance(1),1e-4)
+
     def test_chain_open_arc_extrude_only_coplanar_edge(self):
         supports,refs,_=self.three_surfaces()
         o,names=refs[0];name=names[0]

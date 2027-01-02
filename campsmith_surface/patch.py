@@ -278,7 +278,7 @@ def _elliptic_bowl(edges,internal):
     return None
 
 
-def constrained_filling(wire,edges,supports,orders,internal=()):
+def constrained_filling(wire,edges,supports,orders,internal=(),precise_g1=False):
     """Common safe solver for Patch and Boundary Surface (per-edge orders)."""
     if len(edges)!=len(supports) or len(edges)!=len(orders):
         raise ValueError("Invalid boundary constraints.")
@@ -330,6 +330,8 @@ def constrained_filling(wire,edges,supports,orders,internal=()):
             return planar
         except ValueError:pass
     errors=[]
+    precise_g1=precise_g1 and not internal and len(edges)>=4 and any(orders) and max(orders)==1
+    graph_tried=False
     # First use the original resolution, then a denser approximation only
     # if a G1/G2 solution needs refinement. Never downgrade continuity.
     settings=[(25,3,8,12,bound,supports)]
@@ -376,6 +378,15 @@ def constrained_filling(wire,edges,supports,orders,internal=()):
             for e,s,order in zip(edges,supports,orders):
                 if order:_check_tangent(face,e,s)
                 if order==2:_check_curvature(face,e,s)
+            if precise_g1:
+                from .precise_boundary import verify_face,graph_filling
+                try:verify_face(face,edges,supports,orders,BOUNDARY_TOL)
+                except Exception:
+                    if not graph_tried:
+                        graph_tried=True
+                        exact=graph_filling(edges,supports,orders,face,BOUNDARY_TOL,TANGENT_TOL)
+                        if exact is not None:return exact
+                    raise
             return face
         except Exception as exc:
             errors.append(str(exc) or "Native constrained filling failed.")

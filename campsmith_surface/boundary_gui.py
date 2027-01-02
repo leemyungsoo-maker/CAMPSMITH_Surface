@@ -114,6 +114,10 @@ class BoundaryPanel:
             if title=="Add selection":self.inputs.bind("boundary",button,self.register_boundary,"Select boundary curves or surface edges.");self.add_button=button
             else:button.clicked.connect(fn)
         outer.addLayout(row)
+        continuity_row=QtWidgets.QHBoxLayout();outer.addLayout(continuity_row)
+        for mode in ("G0","G1"):
+            button=QtWidgets.QPushButton("Set selected "+mode);continuity_row.addWidget(button)
+            button.clicked.connect(lambda _=False,m=mode:self.set_selected_continuity(m))
         inner_box=QtWidgets.QGroupBox("Internal Curves");inner_layout=QtWidgets.QVBoxLayout(inner_box);layout.addWidget(inner_box)
         self.internal_list=QtWidgets.QListWidget();self.internal_list.setMaximumHeight(88)
         self.internal_list.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
@@ -207,6 +211,38 @@ class BoundaryPanel:
         finally:
             button.setText(self.continuity_label(ref,curve))
             self.form.setEnabled(True);self.calculating=False
+
+    def set_selected_continuity(self,mode):
+        """Change several selected rows in one solve, not through invalid
+        intermediate constraint combinations."""
+        if self.finished or self.calculating:return
+        selected=[]
+        for table,refs,curve in ((self.curve_table,self.curves,True),(self.edge_table,self.edges,False)):
+            selected.extend((refs[i],curve) for i in sorted({x.row() for x in table.selectedIndexes()}) if i<len(refs))
+        if not selected:
+            self.status.setText("Select boundary rows to change continuity.",error=True);return
+        previous=(list(self.curve_tangents),list(self.tangents),list(self.curvatures))
+        self.calculating=True;self.form.setEnabled(False);self.status.setText("Calculating continuity...")
+        self.status.repaint()
+        try:
+            flag=getattr(QtCore.QEventLoop,"ExcludeUserInputEvents",None)
+            if flag is None:flag=QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents
+            QtWidgets.QApplication.processEvents(flag)
+            for ref,curve in selected:
+                target=self.curve_tangents if curve else self.tangents
+                if ref in target:target.remove(ref)
+                if not curve and ref in self.curvatures:self.curvatures.remove(ref)
+                if mode=="G1":target.append(ref)
+            self.refresh()
+            if not self.valid:
+                message=self.status.text()
+                self.curve_tangents,self.tangents,self.curvatures=previous
+                self.refresh();self.status.setText("Continuity unchanged — "+message,error=True)
+        except Exception as exc:
+            self.curve_tangents,self.tangents,self.curvatures=previous
+            self.refresh();self.status.setText("Continuity unchanged — "+str(exc),error=True)
+        finally:
+            self.sync();self.update_labels();self.form.setEnabled(True);self.calculating=False
 
     def update_labels(self,*_):
         selected=[]

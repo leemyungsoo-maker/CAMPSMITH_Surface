@@ -2,6 +2,8 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
+Version 0.15.3 — More accurate multi-edge G1 Boundary Surface filling, with independent geometry and BOP checks and bounded pcurve reconciliation after Stitch. Set continuity for selected boundary rows in one operation. Mirror multiple sources in one command into separate linked features. Includes tangent-chain Fillet selection and improved Full Round on eligible segmented circular rims.
+
 Version 0.15.2 — Exact Full Round for verified constant-width capsule rims, including filled 3D Offset solids with spline/offset walls. Rebuild the complete lip with an analytic semicircular sweep at the computed radius and validate the solid and G1 seam continuity. Add exact concave plane/cylinder junction Fillet recovery and regression coverage for complex intersections.
 
 Previous 0.15.1 — Center-normal Extrude from a closed nonplanar surface boundary, Fillet and Full Round normalization of reversed filled-offset solids, and an exact-radius, uniformly scaled numerical retry for Constant Radius Fillet. Recovered fillets must pass BRep and BOP checks at the original scale.
@@ -540,7 +542,16 @@ Each Boundary Edge has its own **G0 or G1** setting. G1 follows
 the unique adjacent face, with sampled tangent-angle verification to 0.5°.
 Ambiguous interior edges are rejected. The existing boundary solver tolerance
 is 0.0001 mm; native trimmed BRep tolerance can be larger, so a successful
-preview is not a guarantee of machining precision or Thickness.
+preview is not a guarantee of machining precision or Thickness. For
+multi-edge G1 boundaries without internal guides (all G1 edges, or G1
+standalone curves), a high-accuracy graph-surface fallback is available
+when the native filling approximation fails final geometry verification.
+It retains the original 3-D boundary curves, independently verifies
+the final surface, sampled G1, the 0.0001 mm tolerance and BOPCheck.
+Incompatible constraints or non-graph geometry may still fail; G1 is
+never silently reduced to G0. Stitch reconciles measured pcurve
+tolerances on copies only, within the existing sewing tolerance.
+The fallback may take longer than native filling.
 
 Boundary Curves and Boundary Edges have equal-height lists. Row numbers
 show selection order within each list, with curves numbered first and edges
@@ -552,6 +563,8 @@ closes. Selection order is retained when reopening the feature.
 Each Boundary Curve and Boundary Edge has a **G0/G1** toggle button.
 Click once to change continuity; Calc... is shown while the solver runs.
 Failed ordinary toggles restore the previous setting and show the error.
+Select multiple rows in the boundary tables and click **Set selected G1**
+or **Set selected G0** to solve all their continuity changes at once.
 Legacy G2 rows can explicitly change to G0 before editing. G1 on a curve constrains the face
 against a virtual extrusion normal to the curve plane; the support is not a
 document feature. Select G0 to reset.
@@ -662,23 +675,34 @@ immediately after clicking a free boundary with Add selection armed.
 
 ## Mirror and Fillet
 
-**Mirror** creates a separate parametric surface or solid, previews the result
-on XY/XZ/YZ, a selected planar face, or a datum plane, and supports normal offset. The source
-is retained at the same tree level; it is not claimed as a child. The mirror
-remains linked to the source.
+**Mirror** accepts one or more surfaces or solids in a single command,
+with preselection or explicit picking. Each input produces its own
+independent parametric Mirror feature, using the shared XY/XZ/YZ,
+selected planar face, or datum plane and normal offset. Remove or clear
+sources before accepting; Cancel removes all previews.
+The sources remain at the same tree level, and each Mirror remains
+linked to its own source and can be edited independently.
 
 **Fillet** rounds shared edges of one existing solid or stitched open surface
 shell. In **Constant Radius** mode, select edges, set the radius, and inspect the
-live preview. In **Full Round** mode, Ctrl-select the two opposite edges of the
+live preview. **Tangent Chain** (on for new fillets) automatically adds
+unambiguous tangent continuations at shared vertices, including straight
+segments with different support pairs. Automatically added edges are listed
+separately and shown in orange in the task preview. The original pick list is
+unchanged. Disable the option to send only explicitly picked edges to the
+native fillet kernel (which can still propagate tangent fillets internally).
+Existing saved fillets retain their prior selection behavior. In **Full Round**
+mode, the chain option is disabled: Ctrl-select the two opposite edges of the
 middle face (one source, three distinct adjoining faces) and click Use selected
 edges. The radius is calculated automatically from tangent-circle sections and
 displayed read-only. The entire middle face must disappear, with sampled G1
 tangency to both adjacent faces. The result can have more than one tangent
 rounding face (for example, the two toroidal sections at a round tube lip).
 If the native simultaneous fillet fails precisely at the full radius, the
-solver tries exact geometric reconstruction of a verified segmented capsule
-rim (two straight sides and constant-radius semicircular ends, with a
-constant-width planar band and straight extruded walls). It replaces the band
+solver tries exact geometric reconstruction of a verified segmented circular
+or capsule rim (concentric circular arcs, or two straight sides and
+semicircular ends, with a constant-width planar band and straight extruded
+walls). It also supports consecutive Full Rounds on both lips of a solid. It replaces the band
 with an analytic semicircular sweep and sews it to the unchanged lower faces.
 Every original wall must match the analytic extrusion within 0.00001 mm;
 the new seams must be G1, and the result must be one valid solid passing

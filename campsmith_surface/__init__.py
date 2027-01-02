@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 from pathlib import Path
 
-__version__ = "0.15.2"
+__version__ = "0.15.3"
 
 # Same shading for all surface modelling commands.
 SURFACE_COLOR = (0.25, 0.68, 0.77)

@@ -84,6 +84,9 @@ def stitch_shapes(shapes,tolerance=DEFAULT_TOLERANCE):
     if not math.isfinite(tolerance) or not MIN_TOLERANCE<=tolerance<=MAX_TOLERANCE:
         raise ValueError("Stitch tolerance must be between 0.0000001 and 0.1 mm.")
     if len(shapes)<2:raise ValueError("Select at least two surface objects.")
+    def checked(result,free,used):
+        from .precise_boundary import reconcile_sewn_pcurves
+        return reconcile_sewn_pcurves(result,tolerance),free,used
     faces=[]
     for shape in shapes:
         if shape.isNull() or not shape.Faces or shape.Solids:
@@ -95,7 +98,7 @@ def stitch_shapes(shapes,tolerance=DEFAULT_TOLERANCE):
     try:
         shape,free=_attempt(faces)
         primary=(shape,free,False)
-        if free==0:return primary
+        if free==0:return checked(*primary)
     except Exception as exc:
         primary_error=exc
     # Native sewing may increase effective BRep tolerances slightly. Report
@@ -103,13 +106,13 @@ def stitch_shapes(shapes,tolerance=DEFAULT_TOLERANCE):
     try:
         shape,free=_attempt(faces,tolerance)
         if primary is None or free<primary[1]:
-            return shape,free,True
+            return checked(shape,free,True)
     except Exception:
         if primary is None:
             raise ValueError("Cannot stitch the selected surfaces into one valid shell. "
                              "Check for gaps, overlaps or non-manifold edges. "
                              +str(primary_error)) from None
-    return primary
+    return checked(*primary)
 
 
 def build_stitch(sources,tolerance=DEFAULT_TOLERANCE):

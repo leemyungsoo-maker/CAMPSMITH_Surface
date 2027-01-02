@@ -108,7 +108,34 @@ try:
     p.reverse.setChecked(True);assert p.valid and p.obj.Reversed;close(p)
     p=open_cmd("Patch",(p0,""));assert p.refs and p.valid,p.status.text();close(p)
     p=open_cmd("Boundary",(p0,""));assert p.obj.BoundaryCurves;close(p)
+    p=open_cmd("Boundary",*((a,"Edge"+str(i)) for i in range(1,5)))
+    assert p.valid and len(p.edges)==4,p.status.text()
+    p.edge_table.selectAll();p.set_selected_continuity("G1")
+    assert p.valid and len(p.tangents)==4,p.status.text()
+    p.edge_table.selectAll();p.set_selected_continuity("G0")
+    assert p.valid and not p.tangents,p.status.text()
+    close(p)
     p=open_cmd("Mirror",(a,""));assert p.obj.Source==a;close(p)
+    p=open_cmd("Mirror",(a,"Face1"),(b,""),(box,"Edge1"))
+    assert p.valid and [f.Source for f in p.mirror_features]==[a,b,box],p.status.text()
+    p.mode.setCurrentText("YZ");p.offset.setValue(2.)
+    assert all(f.Plane=="YZ" and f.Offset.Value==2. for f in p.mirror_features)
+    p.source_list.item(1).setSelected(True);p.remove_mirror()
+    assert [f.Source for f in p.mirror_features]==[a,box]
+    p.clear_mirrors();assert not p.valid and len(p.mirror_features)==1
+    Gui.Selection.clearSelection();p.pick_button.click();assert p.inputs.role=="source"
+    p.inputs.ctrl_held=lambda:True;Gui.Selection.addSelection(a)
+    assert p.inputs.role=="source"
+    p.inputs.ctrl_held=lambda:False;Gui.Selection.addSelection(b)
+    assert p.inputs.role is None and p.valid
+    names=[f.Name for f in p.mirror_features]
+    assert p.accept() and not Gui.Control.activeDialog()
+    assert [doc.getObject(n).Source for n in names]==[a,b]
+    doc.getObject(names[0]).Offset=5.;doc.recompute()
+    assert doc.getObject(names[1]).Offset.Value==2.
+    Gui.Selection.clearSelection()
+    p=open_cmd("Mirror",(a,""),(b,""));names=[f.Name for f in p.mirror_features];close(p)
+    assert all(doc.getObject(n) is None for n in names)
     p=open_cmd("Fillet",(box,"Edge1"))
     assert p.obj.Edges[0]==box and list(p.obj.Edges[1])==["Edge1"] and p.valid,p.status.text()
     close(p)

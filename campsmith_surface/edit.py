@@ -200,27 +200,43 @@ class SurfaceFillet:
         obj.addProperty("App::PropertyLinkSubGlobal","Edges","Fillet")
         obj.addProperty("App::PropertyLength","Radius","Fillet");obj.Radius=1.
         obj.addProperty("App::PropertyString","StatusMessage","Fillet");obj.setEditorMode("StatusMessage",1)
-        self.add_properties(obj)
+        self.add_properties(obj,new=True)
         obj.Proxy=self
 
-    def add_properties(self,obj):
+    def add_properties(self,obj,new=False):
         if "Mode" not in obj.PropertiesList:
             obj.addProperty("App::PropertyEnumeration","Mode","Fillet")
             obj.Mode=list(FILLET_MODES)
             obj.Mode=FILLET_MODES[0]
         if "ComputedRadius" not in obj.PropertiesList:
             obj.addProperty("App::PropertyLength","ComputedRadius","Fillet","Actual automatic Full Round radius.")
+        if "TangentChain" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyBool","TangentChain","Fillet",
+                            "Automatically include unambiguous tangent edge continuations.")
+            # New features default to chain selection. Keep old saved features
+            # geometrically unchanged when restoring them after an update.
+            obj.TangentChain=bool(new)
+        if "ExpandedEdges" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyStringList","ExpandedEdges","Fillet",
+                            "Additional edges found by Tangent Chain; explicit Edges stay unchanged.")
+        obj.setEditorMode("ExpandedEdges",1)
         obj.setEditorMode("ComputedRadius",1)
-        obj.setEditorMode("Radius",1 if str(obj.Mode)=="Full Round" else 0)
+        full=str(obj.Mode)=="Full Round"
+        obj.setEditorMode("Radius",1 if full else 0)
+        obj.setEditorMode("TangentChain",1 if full else 0)
 
     def onDocumentRestored(self,obj):
         self.add_properties(obj)
 
     def onChanged(self,obj,prop):
         if prop=="Mode" and "Radius" in obj.PropertiesList:
-            obj.setEditorMode("Radius",1 if str(obj.Mode)=="Full Round" else 0)
+            full=str(obj.Mode)=="Full Round"
+            obj.setEditorMode("Radius",1 if full else 0)
+            if "TangentChain" in obj.PropertiesList:
+                obj.setEditorMode("TangentChain",1 if full else 0)
 
     def execute(self,obj):
+        obj.ExpandedEdges=[]
         try:
             ref=obj.Edges
             if not ref or not ref[0]:raise ValueError("Select fillet edges on one object.")
@@ -231,7 +247,12 @@ class SurfaceFillet:
                 shape,radius=full_round_shape(source,names)
                 obj.Shape=shape;obj.ComputedRadius=radius
             else:
-                obj.Shape=fillet_shape(source,ref[1],obj.Radius.Value)
+                names=list(ref[1])
+                if obj.TangentChain:
+                    from .fillet_chain import tangent_fillet_names
+                    names=tangent_fillet_names(source,names)
+                    obj.ExpandedEdges=[n for n in names if n not in ref[1]]
+                obj.Shape=fillet_shape(source,names,obj.Radius.Value)
                 obj.ComputedRadius=0.
             obj.StatusMessage="OK"
         except Exception as exc:

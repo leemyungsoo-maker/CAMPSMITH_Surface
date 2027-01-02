@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""Exact semicircular cap for a constant-width, extruded capsule rim.
+"""Exact semicircular cap for a constant-width, extruded capsule or circular rim.
 
 OCCT's simultaneous exact-limit fillets can fail on spline/offset supports.
-Recover only verified analytic capsule geometry, never an approximate cap.
+Recover only verified analytic annular geometry, never an approximate cap.
 """
 import math
 import FreeCAD as App
@@ -67,7 +67,9 @@ def _flat_on(face, origin, normal):
 def _side_face_verified(face, edge, origin, normal, depth):
     """Check the entire regular wall patch against its analytic extrusion."""
     expected=edge.extrude(-normal*depth).Faces[0]
-    _require(abs(expected.Area-face.Area)<=max(TOL,expected.Area*1e-7),
+    # Surface-area integration of rational/offset supports has a separate
+    # numerical error; keep the actual boundary/point distance at TOL.
+    _require(abs(expected.Area-face.Area)<=max(TOL,expected.Area*1e-6),
              "Rim wall is not a constant-section extrusion.")
     for a,b in ((face,expected),(expected,face)):
         _require(len(a.Edges)==len(b.Edges)==4 and
@@ -82,7 +84,7 @@ def _side_face_verified(face, edge, origin, normal, depth):
 
 
 def capsule_rim(source, middle, radius):
-    """Round the complete connected planar capsule band, or reject safely."""
+    """Round a connected planar capsule or circular band, or reject safely."""
     _require(len(source.Solids)==1 and source.Volume>0 and middle.findPlane(TOL) is not None,
              "Not a planar solid rim.")
     origin=middle.CenterOfMass
@@ -107,26 +109,41 @@ def capsule_rim(source, middle, radius):
         a,b=_paired(boundary[0][0],boundary[1][0],radius)
         records.append((boundary,a,b,all(_line(e) for e,_ in boundary)))
     straights=[rec for rec in records if rec[3]]
-    _require(len(straights)==2 and len(records)>=4,
-             "Not a stadium/capsule rim.")
-    _,p0,p1,_=straights[0]
-    _,p2,p3,_=straights[1]
-    axis=_unit(p1-p0)
-    if (p2-p0).Length>(p3-p0).Length:
-        p2,p3=p3,p2
-    length=(p1-p0).Length
-    across=p0-p2
-    major=across.Length*.5
-    lateral=_unit(across)
-    _require(major>radius+TOL and abs(axis.dot(lateral))*length<=TOL and
-             abs(normal.dot(lateral))*major<=TOL and
-             (p3-p2-(p1-p0)).Length<=TOL,
-             "Rim is not a parallel, constant-radius capsule.")
-    # Orthogonalize the basis without changing the verified dimensions.
-    axis=_unit(axis-normal*axis.dot(normal))
-    lateral=_unit(lateral-axis*lateral.dot(axis)-normal*lateral.dot(normal))
-    c0=(p0+p2)*.5
-    c1=c0+axis*length
+    circular=not straights
+    if circular:
+        _require(len(records)>=3,"Not a segmented circular rim.")
+        # Each segment of the band has concentric inner/outer arcs. Derive
+        # the common circle from an actual edge, not a fit to the whole model.
+        boundary,a,b,_=max(records,key=lambda rec:rec[0][0][0].Length)
+        e=boundary[0][0]
+        pts=_points(e,3)
+        circle=Part.Arc(*pts).toShape().Curve
+        c0=c1=circle.Center
+        major=((a-c0).Length+(b-c0).Length)*.5
+        length=0.
+        _require(major>radius+TOL and abs(_plane_height(c0,origin,normal))<=TOL,
+                 "Invalid circular rim center or radius.")
+    else:
+        _require(len(straights)==2 and len(records)>=4,
+                 "Not a stadium/capsule rim.")
+        _,p0,p1,_=straights[0]
+        _,p2,p3,_=straights[1]
+        axis=_unit(p1-p0)
+        if (p2-p0).Length>(p3-p0).Length:
+            p2,p3=p3,p2
+        length=(p1-p0).Length
+        across=p0-p2
+        major=across.Length*.5
+        lateral=_unit(across)
+        _require(major>radius+TOL and abs(axis.dot(lateral))*length<=TOL and
+                 abs(normal.dot(lateral))*major<=TOL and
+                 (p3-p2-(p1-p0)).Length<=TOL,
+                 "Rim is not a parallel, constant-radius capsule.")
+        # Orthogonalize the basis without changing verified dimensions.
+        axis=_unit(axis-normal*axis.dot(normal))
+        lateral=_unit(lateral-axis*lateral.dot(axis)-normal*lateral.dot(normal))
+        c0=(p0+p2)*.5
+        c1=c0+axis*length
     segments=[]
     sides=[]
     depths=[]
@@ -141,13 +158,14 @@ def capsule_rim(source, middle, radius):
             midpoint=sum((e.valueAt((e.FirstParameter+e.LastParameter)*.5)
                           for e,_ in boundary),App.Vector())*.5
             center=min((c0,c1),key=lambda c:(midpoint-c).Length)
-            direction=-axis if center==c0 else axis
             def radial(q):
                 delta=q-center
                 return _unit(delta-normal*delta.dot(normal))
             va,vb,vm=map(radial,(a,b,midpoint))
-            _require(min(va.dot(direction),vb.dot(direction),vm.dot(direction))>=-TOL/major,
-                     "Rim end is not a semicircle.")
+            if not circular:
+                direction=-axis if center==c0 else axis
+                _require(min(va.dot(direction),vb.dot(direction),vm.dot(direction))>=-TOL/major,
+                         "Rim end is not a semicircle.")
             def arc(r):
                 return Part.Arc(center+va*r,center+vm*r,center+vb*r).toShape()
             path=arc(major)
@@ -165,15 +183,15 @@ def capsule_rim(source, middle, radius):
     depth=sum(depths)/len(depths)
     for face,edge in sides:
         _side_face_verified(face,edge,origin,normal,depth)
-    # Sort the connected centerline, starting at a straight segment. Profile
-    # lies in the normal plane at the actual oriented first endpoint.
-    first=next(e for e in segments if _line(e))
+    # Sort the connected centerline; prefer starting at a straight segment.
+    # The profile lies in the normal plane at the actual first endpoint.
+    first=next((e for e in segments if _line(e)),segments[0])
     ordered=Part.sortEdges([first]+[e for e in segments if not e.isSame(first)])
-    _require(len(ordered)==1,"Capsule centerline is disconnected.")
+    _require(len(ordered)==1,"Rim centerline is disconnected.")
     path=Part.Wire(ordered[0])
     _require(path.isClosed() and path.isValid() and
              abs(path.Length-(2*length+2*math.pi*major))<=TOL,
-             "Capsule centerline is not a closed stadium.")
+             "Rim centerline is not a closed circle or stadium.")
     path=_shift(path,-normal*radius)
     start=path.Vertexes[0].Point
     center=min((c0,c1),key=lambda c:(start+normal*radius-c).Length)
