@@ -82,6 +82,65 @@ def _topology(edges,guide):
     return None
 
 
+
+def automatic_center_guide(edges,rails,supports,orders):
+    """Infer an optional straight ridge only for a symmetric 2+3 profile loop.
+
+    The two input curves must be the two longitudinal rails. The proposed
+    ridge joins the split profile's center to the opposite middle edge.
+    Reject asymmetric, tilted, folded or incompatible configurations rather
+    than prescribing a straight interior curve for arbitrary geometry.
+    The returned edge is ephemeral; no document feature is created.
+    """
+    if len(edges)!=7 or len(rails)!=2 or any(o>1 for o in orders):return None
+    try:
+        left,right=rails
+        remainder=[e for e in edges if not any(e.isSame(r) for r in rails)]
+        groups=Part.sortEdges(remainder)
+        if sorted(map(len,groups))!=[2,3]:return None
+        short,long=sorted(groups,key=len)
+        for lrev in (False,True):
+            l0,l1=_ends(left)
+            if lrev:l0,l1=l1,l0
+            start=_order(short,l0);end=_order(long,l1)
+            if not start or not end:continue
+            st,rt0=start;en,rt1=end
+            r0,r1=_ends(right)
+            if not (((rt0-r0).Length<=TOL and (rt1-r1).Length<=TOL) or
+                    ((rt0-r1).Length<=TOL and (rt1-r0).Length<=TOL)):continue
+            g0=_ends(st[0][0])[0 if st[0][1] else 1]
+            mid=en[1][0];g1=mid.valueAt((mid.FirstParameter+mid.LastParameter)/2)
+            width=rt0-l0
+            if width.Length<=TOL or (g1-g0).Length<=TOL:continue
+            axis=unit(width);direction=unit(g1-g0)
+            if abs(axis.dot(direction))>1e-6:continue
+            # Reflect all seven edges in the center plane. Requiring the
+            # entire input geometry to agree rules out accidental midpoint
+            # coincidences and arbitrary non-symmetric freeform loops.
+            def reflect(p):return p-axis*(2*(p-g0).dot(axis))
+            pairs=[(left,right),(st[0][0],st[1][0]),(en[0][0],en[2][0]),(mid,mid)]
+            if any(max(distance(reflect(p),b) for p in a.discretize(33))>TOL or
+                   max(distance(reflect(p),a) for p in b.discretize(33))>TOL for a,b in pairs):continue
+            ridge_normal=unit(direction.cross(axis))
+            heights=[(p-g0).dot(ridge_normal) for e in edges for p in e.discretize(65)]
+            if min(heights)<-TOL and max(heights)>TOL:continue
+            # A ridge must lie in the tangent planes at its endpoints
+            # whenever these are constrained; don't override user G1.
+            compatible=True
+            for e,s,o in zip(edges,supports,orders):
+                if not o:continue
+                for p in (g0,g1):
+                    if distance(p,e)<=TOL:
+                        normal=unit(s.normalAt(*s.Surface.parameter(p)))
+                        if abs(normal.dot(direction))>math.sin(math.radians(.5)):
+                            compatible=False
+            if not compatible:continue
+            guide=Part.makeLine(g0,g1)
+            if _topology(edges,guide) is not None:return guide
+    except Exception:return None
+    return None
+
+
 def _uv(rec,t):
     a,b=rec[2:4];return tuple(p+(q-p)*t for p,q in zip(a,b))
 

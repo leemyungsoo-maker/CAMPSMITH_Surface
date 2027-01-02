@@ -116,6 +116,23 @@ def verify_face(face,edges,supports,orders,tolerance):
     face.check(True)
 
 
+
+def _trim_graph_surface(surf,edges,supports,orders,tolerance):
+    """Use original 3-D edges and retain all strict geometric checks."""
+    groups=Part.sortEdges([e.copy() for e in edges])
+    if len(groups)!=1:return None
+    face=Part.Face(surf,Part.Wire(groups[0]))
+    face.fix(1e-7,1e-7,tolerance)
+    if not face.isValid() or len(face.Edges)!=len(edges) or face.Area<=0:return None
+    error=curve_surface_error(face,400)
+    if error>tolerance*.75 or face.getTolerance(1)>tolerance:return None
+    # A BRep must describe its real approximation error; do not increase
+    # the requested working tolerance or accept out-of-tolerance edges.
+    face.limitTolerance(max(1e-7,error*1.2))
+    verify_face(face,edges,supports,orders,tolerance)
+    return face
+
+
 def graph_filling(edges,supports,orders,guide,tolerance,tangent_tol,refined=False):
     if len(edges)<4 or not any(orders) or any(o>1 for o in orders):return None
     # Centering makes the fit independent of the world's coordinate origin.
@@ -175,8 +192,12 @@ def graph_filling(edges,supports,orders,guide,tolerance,tangent_tol,refined=Fals
                 normal=C.T@C
                 normal.flat[::len(normal)+1]+=1e-12
                 coeff=np.linalg.solve(normal,C.T@y)
+                del normal
             else:
                 coeff=np.linalg.lstsq(C,y,rcond=1e-12)[0]
+            # The fairing pass builds its own lattice; release the dense
+            # baseline fitting matrices before constructing that candidate.
+            del C,y,reg,B,D1,D2
             if not np.all(np.isfinite(coeff)) or max(abs(coeff))>6*max(span):continue
             # Reserve margin for constructing the pcurve and sewing.
             if max(abs(_matrix(duv,k,p)@coeff-dense@w))>tolerance*(.75 if refined else .5):continue
@@ -188,20 +209,21 @@ def graph_filling(edges,supports,orders,guide,tolerance,tangent_tol,refined=Fals
             surf.buildFromPolesMultsKnots(poles,mult,mult,ks.tolist(),ks.tolist(),False,False,p,p)
             if any(abs(np.dot(tuple(surf.normal(*q)),normal))<math.cos(tangent_tol)
                    for q,normal in zip(dnuv,dnorm)):continue
-            # Original curves retain their exact 3-D positions, including
-            # symmetry planes. Let OCCT compute its pcurves and orient the face.
-            groups=Part.sortEdges([e.copy() for e in edges])
-            if len(groups)!=1:continue
-            wire=Part.Wire(groups[0]);face=Part.Face(surf,wire)
-            face.fix(1e-7,1e-7,tolerance)
-            if not face.isValid() or len(face.Edges)!=len(edges) or face.Area<=0:continue
-            error=curve_surface_error(face,400)
-            if error>tolerance*.75 or face.getTolerance(1)>tolerance:continue
-            # A BRep must describe its real approximation error. Do not
-            # inflate the user sewing tolerance, or accept errors above it.
-            face.limitTolerance(max(1e-7,error*1.2))
-            verify_face(face,edges,supports,orders,tolerance)
-            return face
+            if refined and all(o==1 for o in orders):
+                # First try to remove oscillation energy in the interior
+                # without modifying the exact original 3-D boundary.
+                # If the fair fit fails any check the proven fit below
+                # remains available.
+                try:
+                    from .fair_boundary import fair_graph_surfaces
+                    for candidate in fair_graph_surfaces(edges,supports,orders,guide,surf,tolerance,tangent_tol):
+                        try:
+                            face=_trim_graph_surface(candidate,edges,supports,orders,tolerance)
+                            if face is not None:return face
+                        except Exception:continue
+                except Exception:pass
+            face=_trim_graph_surface(surf,edges,supports,orders,tolerance)
+            if face is not None:return face
         except Exception:
             continue
     return None

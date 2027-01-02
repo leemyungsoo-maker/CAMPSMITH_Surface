@@ -4,7 +4,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from .gui import QtWidgets
 from .trim_project_gui import BasePanel,_group,_is_curve,_is_surface,_refs_text,_button
-from .input_selection import selected_entries,recompute_preview
+from .input_selection import selected_entries,recompute_preview,open_feature_editor
 from .wrap import create_wrap,target_face,Developable
 from .loft import normalize_refs
 from . import icon_path,SURFACE_LINE_COLOR
@@ -110,11 +110,9 @@ class WrapView:
         view.LineColor=(0.86,0.14,0.45);view.LineWidth=3.
     def getIcon(self):return icon_path("wrap.svg")
     def doubleClicked(self,view):
-        if Gui.Control.activeDialog():return False
-        doc=view.Object.Document;doc.openTransaction("Edit Wrap Curve")
-        try:Gui.Control.showDialog(WrapPanel(view.Object))
-        except Exception:doc.abortTransaction();raise
-        return True
+        obj=view.Object
+        return open_feature_editor(obj,"Edit Wrap Curve",lambda:WrapPanel(obj))
+
     def dumps(self):return None
     def loads(self,state):pass
 

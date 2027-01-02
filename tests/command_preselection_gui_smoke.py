@@ -52,6 +52,19 @@ def close(p):
     assert p.reject()
     assert not Gui.Control.activeDialog()
     Gui.Selection.clearSelection()
+def reopen_feature(obj):
+    # Simulate the tree's preselected feature and an unrelated selection.
+    Gui.Selection.clearSelection()
+    Gui.Selection.addSelection(obj);Gui.Selection.addSelection(far)
+    assert Gui.Selection.getSelection()
+    count=len(panels)
+    assert obj.ViewObject.Proxy.doubleClicked(obj.ViewObject)
+    assert Gui.Control.activeDialog() and len(panels)==count+1
+    gui.QtWidgets.QApplication.processEvents()
+    assert not Gui.Selection.getSelectionEx(),obj.Label
+    p=panels[-1]
+    assert p.inputs.role is None and p.obj==obj and p.valid,p.status.text()
+    return p
 try:
     p=open_cmd("Stitch",(a,"Face1"),(b,"Face1"))
     assert p.refs==[a,b] and p.valid,p.status.text()
@@ -59,7 +72,10 @@ try:
     close(p)
     p=open_cmd("Stitch",(a,""),(b,""))
     assert p.refs==[a,b] and p.valid,p.status.text()
+    stitch=p.obj;assert p.accept()
+    p=reopen_feature(stitch);assert p.refs==[a,b] and list(stitch.Sources)==[a,b]
     close(p)
+    a.ViewObject.Visibility=True;b.ViewObject.Visibility=True
     p=open_cmd("Stitch")
     assert p.status.is_error and "color:" in p.status.styleSheet()
     Gui.Selection.addSelection(box)
@@ -145,12 +161,20 @@ try:
     assert [doc.getObject(n).Source for n in names]==[a,b]
     doc.getObject(names[0]).Offset=5.;doc.recompute()
     assert doc.getObject(names[1]).Offset.Value==2.
+    mirror=doc.getObject(names[0])
+    p=reopen_feature(mirror);assert p.obj.Source==a and p.obj.Offset.Value==5.
+    close(p)
     Gui.Selection.clearSelection()
     p=open_cmd("Mirror",(a,""),(b,""));names=[f.Name for f in p.mirror_features];close(p)
     assert all(doc.getObject(n) is None for n in names)
     p=open_cmd("Fillet",(box,"Edge1"))
     assert p.obj.Edges[0]==box and list(p.obj.Edges[1])==["Edge1"] and p.valid,p.status.text()
+    fillet=p.obj;assert p.accept()
+    p=reopen_feature(fillet);assert fillet.Edges[0]==box and list(fillet.Edges[1])==["Edge1"]
+    p.pick_button.click();assert p.inputs.role=="source"
+    assert box.ViewObject.Visibility
     close(p)
+    box.ViewObject.Visibility=True
     p=open_cmd("BlendCurve",(line1,""),(line2,""));assert all(e.ref for e in p.ends);close(p)
     p=open_cmd("Revolve",(line1,""));assert p.refs["Profile"];close(p)
     p=open_cmd("Offset",(a,""));assert p.ref==(a,[]);close(p)

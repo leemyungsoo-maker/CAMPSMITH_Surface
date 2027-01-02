@@ -2,6 +2,8 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
+Version 0.15.5 — Fairer all-G1 Boundary Surface fitting with strict boundary and BOP validation, inferred center guide for compatible symmetric loops, and a validated rounded-rectangle G1 Patch recovery. Improve feature editing by clearing viewport selection highlights without losing input references. Regression coverage includes stitched caps and subsequent positive/negative offsets and thickness.
+
 Version 0.15.4 — Verified pcurve recovery for filled 3D Offset and open-shell Thickness, automatic Sweep direction from either open-path endpoint, exact multi-edge Patch preselection, and refined constrained graph fallback for compatible all-G1 Boundary Surface loops.
 
 Version 0.15.3 — More accurate multi-edge G1 Boundary Surface filling, with independent geometry and BOP checks and bounded pcurve reconciliation after Stitch. Set continuity for selected boundary rows in one operation. Mirror multiple sources in one command into separate linked features. Includes tangent-chain Fillet selection and improved Full Round on eligible segmented circular rims.
@@ -38,7 +40,7 @@ Fillet, Offset, Thickness and Wrap Curve use the same input-selection controls.
 - Select compatible objects, edges, or faces before opening the command
   to register them automatically. All input buttons still start idle,
   including when there is no preselection. Existing features opened for
-  editing keep their saved inputs. After opening, select geometry and click
+  editing keep their saved inputs and clear the tree/viewport selection highlight. After opening, select geometry and click
   the relevant input button, or click the button first to enter
   **Selecting...**, then pick the input.
 - Loft and Sweep always interpret startup preselection as profiles. Rails,
@@ -386,8 +388,22 @@ Loft interpolates between section profiles (with an optional two-rail mode). Swe
    that face, not a separately copied coincident edge. A normal-ended
    circular G1 loop uses a verified analytical hemisphere facing away
    from its supports. A segmented matched Loft circle is accepted only
-   if its circular fit is within 0.00005 mm. Other cases use constrained
-   native filling and may fail for incompatible constraints. This version
+   if its circular fit is within 0.00005 mm. A planar rounded rectangle
+   with four equal-radius corners (including split straight sides) and
+   uniform nonvertical G1 support slopes can use a dedicated single-face
+   cap. Its boundary defining function fixes the original rim and tangent
+   field while its interior is faired; a small verified polynomial
+   averaging pass can raise the interior spline continuity from C1 to C2.
+   The original 0.0001 mm boundary and 0.5 degree tangent limits remain
+   unchanged. Dense endpoint-inclusive normal sampling, original 3-D
+   edges, pcurve checks, and detailed BOP validation determine acceptance.
+   Other G1 cases use constrained native filling with final BRep checks,
+   and the precise graph fallback where applicable; incompatible cases
+   report failure rather than returning a known invalid G1 result. Regression
+   coverage includes the reported nine-edge Sweep cap, its joined shell,
+   both signs of 1 mm native and independent 3D Offset, filled Offset and
+   Thickness with unchanged command defaults, and rotated/reversed
+   synthetic rounded-rectangle input without a native guide. This version
    applies a single continuity setting to the loop; ambiguous support faces
    and inner holes are not yet supported.
 4. For separate patches to combine using Stitch, leave **Join to source surface** off.
@@ -554,6 +570,18 @@ Incompatible constraints or non-graph geometry may still fail; G1 is
 never silently reduced to G0. Stitch reconciles measured pcurve
 tolerances on copies only, within the existing sewing tolerance.
 The fallback may take longer than native filling. A second, denser graph fit can follow the trimmed native interior more closely when both positional and tangent constraints are difficult to satisfy.
+For difficult all-G1 loops requiring that dense fit, an additional fairing
+pass tries an in-plane principal-axis spline lattice, penalizes mixed
+bending and variation of bending, and adaptively reinforces boundary
+samples that exceed the fitting targets. It is accepted only when the
+sampled third-height-difference RMS is at least 20% lower than the original
+dense graph, without an increase in the sampled 99th percentile or peak,
+and the original boundary, tangent, pcurve, tolerance and BOP checks all
+pass. The native approximation is a weak interior guide, not an additional
+user constraint. When fairing cannot improve safely, the prior verified
+graph remains the fallback. The sampled variation metric detects numerical
+ripples but does not certify G2/G3 or guarantee a perfect reflection pattern
+for every geometry.
 
 Boundary Curves and Boundary Edges have equal-height lists. Row numbers
 show selection order within each list, with curves numbered first and edges
@@ -606,6 +634,13 @@ an extreme plane and all boundary points lie on one side, sampled
 upper-plane constraints suppress the unwanted bulge. The independent
 anti-bulge sampling check is 0.001 mm; this is not a relaxed guide or
 boundary tolerance and is not a global curvature bound.
+For a symmetric seven-edge loop consisting of two longitudinal Boundary
+Curves and five Boundary Edges, this solver can infer that straight
+center guide even when Internal Curves is empty. It checks mirror symmetry,
+the ridge plane and the constrained endpoint tangent planes before use.
+The inferred guide is not a document object; explicit Internal Curves
+take precedence. Asymmetric or incompatible loops retain the normal
+boundary solver rather than receiving an arbitrary straight ridge.
 For three or more full-chord profiles in the two orthogonal families of a circular
 or elliptic rim, a vector Gordon interpolation also supports tangent-connected
 arc or spline chains and offset sections, including sections with nonmonotone

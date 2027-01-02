@@ -192,8 +192,51 @@ class G1AndChainTests(unittest.TestCase):
             self.assertLessEqual(result.getTolerance(1),1e-4)
             self.assertLessEqual(curve_surface_error(result,400),1e-4)
             result.check(True)
-            for obj,name,edge in edge_records(refs):
-                _check_tangent(result,edge,_support(obj,name,edge))
+            records=edge_records(refs)
+            edges=[edge for _,_,edge in records]
+            supports=[_support(obj,name,edge) for obj,name,edge in records]
+            for edge,support in zip(edges,supports):
+                _check_tangent(result,edge,support)
+            # The old 58x58 fit passed BOP but had local repeated highlight
+            # ripples. Require a substantial reduction of physical third
+            # height differences, not merely a valid shape.
+            from campsmith_surface.fair_boundary import graph_variation
+            variation=graph_variation(result.Surface,edges,supports,[1]*5)
+            self.assertIsNotNone(variation)
+            self.assertLess(variation[0],.055)
+            self.assertLess(variation[1],.20)
+            self.assertLess(variation[2],1.6)
+            self.assertLessEqual(result.Surface.NbUPoles,48)
+        finally:App.closeDocument(doc.Name)
+
+    @unittest.skipUnless(os.environ.get("CAMPSMITH_AUTO_GUIDE_TEST_FILE"),
+                         "Set path to the private seven-edge automatic-guide regression model.")
+    def test_reported_automatic_guide_without_user_curve(self):
+        from campsmith_surface.boundary import make_boundary
+        from campsmith_surface.end_conditions import distance
+        doc=App.openDocument(os.environ["CAMPSMITH_AUTO_GUIDE_TEST_FILE"])
+        try:
+            def ref(name,*edges):return (doc.getObject(name),list(edges))
+            curves=[ref("CampsmithBlend","Edge1"),ref("CampsmithBlend001","Edge1")]
+            edges=[ref("CampsmithRevolve","Edge3","Edge4"),ref("CampsmithRevolve001","Edge1"),
+                   ref("CampsmithExtrude","Edge3","Edge6")]
+            manual=[ref("Sketch003","Edge1")]
+            for ct,et in (([],[]),(curves,[]),(curves,edges)):
+                result=make_boundary(curves,edges,et,curve_tangents=ct)
+                self.assertEqual(len(result.Edges),7)
+                self.assertTrue(result.isValid());result.check(True)
+                self.assertLessEqual(result.getTolerance(1),1e-4)
+                self.assertLessEqual(result.Surface.NbUPoles,32)
+                for ob,n,e in edge_records(curves+edges):
+                    self.assertLessEqual(max(distance(p,result) for p in e.discretize(65)),1e-4)
+                for ob,n,e in edge_records(et) if et else []:
+                    _check_tangent(result,e,_support(ob,n,e))
+                for ob,n,e in edge_records(ct) if ct else []:
+                    from campsmith_surface.patch import curve_support
+                    _check_tangent(result,e,curve_support(ob,e))
+            explicit=make_boundary(curves,edges,edges,internal=manual,curve_tangents=curves)
+            explicit.check(True)
+            self.assertLess(abs(explicit.Area-result.Area),1e-3)
         finally:App.closeDocument(doc.Name)
 
     def test_chain_open_arc_extrude_only_coplanar_edge(self):

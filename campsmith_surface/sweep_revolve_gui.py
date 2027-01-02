@@ -8,7 +8,7 @@ from .loft import normalize_refs, profile_edge_names, connected_edge_names
 from .sweep_revolve import (ORIENTATIONS,TRANSITIONS,GUIDE_MODES,AXES,create_sweep,create_revolve,axis_from_ref,sweep_sections)
 from . import SURFACE_COLOR,SURFACE_LINE_COLOR,icon_path
 from .selection_preview import ChainOverlay, flatten_refs
-from .input_selection import selected_entries,InputSelection,recompute_preview
+from .input_selection import selected_entries,InputSelection,recompute_preview,open_feature_editor
 
 
 class SurfaceMotionPanel:
@@ -178,11 +178,9 @@ class MotionViewProvider:
         self.kind=kind;vobj.Proxy=self;vobj.ShapeColor=SURFACE_COLOR;vobj.LineColor=SURFACE_LINE_COLOR
     def getIcon(self):return icon_path(self.kind.lower()+".svg")
     def doubleClicked(self,vobj):
-        if Gui.Control.activeDialog():return False
-        obj=vobj.Object;obj.Document.openTransaction("Edit Surface "+self.kind)
-        try:Gui.Control.showDialog(SurfaceMotionPanel(obj,self.kind))
-        except Exception:obj.Document.abortTransaction();raise
-        return True
+        obj=vobj.Object
+        return open_feature_editor(obj,"Edit Surface "+self.kind,lambda:SurfaceMotionPanel(obj,self.kind))
+
     def dumps(self):return self.kind
     def loads(self,state):self.kind=state or "Sweep"
 

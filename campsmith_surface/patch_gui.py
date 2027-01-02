@@ -5,7 +5,7 @@ import FreeCADGui as Gui
 from .task_status import StatusLabel
 from .gui import QtWidgets,QtCore,subobject_ref,chain_preference
 from .selection_preview import ChainOverlay,flatten_refs
-from .input_selection import InputSelection,selected_entries,recompute_preview
+from .input_selection import InputSelection,selected_entries,recompute_preview,open_feature_editor
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .loft import normalize_refs
 from .patch import PATCH_MODES,PATCH_LABELS,boundary_chain,boundary_selection,create_patch
@@ -139,11 +139,9 @@ class PatchViewProvider:
         vobj.Proxy=self;vobj.ShapeColor=SURFACE_COLOR;vobj.LineColor=SURFACE_LINE_COLOR
     def getIcon(self):return icon_path("patch.svg")
     def doubleClicked(self,vobj):
-        if Gui.Control.activeDialog():return False
-        obj=vobj.Object;obj.Document.openTransaction("Edit Surface Patch")
-        try:Gui.Control.showDialog(PatchPanel(obj))
-        except Exception:obj.Document.abortTransaction();raise
-        return True
+        obj=vobj.Object
+        return open_feature_editor(obj,"Edit Surface Patch",lambda:PatchPanel(obj))
+
     def dumps(self):return None
     def loads(self,state):pass
 

@@ -9,7 +9,7 @@ from .extrude import create_extrude, planar_profile_edge_names, DIRECTIONS, _axi
 from .patch import boundary_chain, free_edge_indices
 from .trim_project import _direction
 from .selection_preview import ChainOverlay,flatten_refs
-from .input_selection import selected_entries,InputSelection,recompute_preview
+from .input_selection import selected_entries,InputSelection,recompute_preview,open_feature_editor
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 
 
@@ -236,11 +236,9 @@ class ExtrudeViewProvider:
         vobj.Proxy=self;vobj.ShapeColor=SURFACE_COLOR;vobj.LineColor=SURFACE_LINE_COLOR
     def getIcon(self):return icon_path("extrude.svg")
     def doubleClicked(self,vobj):
-        if Gui.Control.activeDialog():return False
-        obj=vobj.Object;obj.Document.openTransaction("Edit Surface Extrude")
-        try:Gui.Control.showDialog(ExtrudePanel(obj))
-        except Exception:obj.Document.abortTransaction();raise
-        return True
+        obj=vobj.Object
+        return open_feature_editor(obj,"Edit Surface Extrude",lambda:ExtrudePanel(obj))
+
     def dumps(self):return None
     def loads(self,state):pass
 

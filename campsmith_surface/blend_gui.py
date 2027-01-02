@@ -4,7 +4,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from .task_status import StatusLabel
 from .gui import QtWidgets, subobject_ref
-from .input_selection import selected_entries,InputSelection,recompute_preview
+from .input_selection import selected_entries,InputSelection,recompute_preview,open_feature_editor
 from . import icon_path
 from .blend import (CONTINUITY, create_blend, resolve_edge, edge_point,
                     default_parameters)
@@ -223,11 +223,9 @@ class BlendViewProvider:
         vobj.Proxy=self;vobj.LineColor=(0.05,0.57,0.68);vobj.LineWidth=3.0
     def getIcon(self):return icon_path("blend.svg")
     def doubleClicked(self,vobj):
-        if Gui.Control.activeDialog():return False
-        obj=vobj.Object;obj.Document.openTransaction("Edit Blend Curve")
-        try:Gui.Control.showDialog(BlendPanel(obj))
-        except Exception:obj.Document.abortTransaction();raise
-        return True
+        obj=vobj.Object
+        return open_feature_editor(obj,"Edit Blend Curve",lambda:BlendPanel(obj))
+
     def dumps(self):return None
     def loads(self,state):pass
 

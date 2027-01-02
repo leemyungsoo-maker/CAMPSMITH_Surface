@@ -4,7 +4,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from .task_status import StatusLabel
 from .gui import QtCore,QtWidgets
-from .input_selection import selected_entries,InputSelection,recompute_preview
+from .input_selection import selected_entries,InputSelection,recompute_preview,open_feature_editor
 from .wall import MODES,JOINS,create_wall_feature,default_tolerance
 from . import icon_path,SURFACE_COLOR,SURFACE_LINE_COLOR
 
@@ -264,11 +264,9 @@ class WallView:
     def getIcon(self):return icon_path(self.kind.lower()+".svg")
     def claimChildren(self):return []
     def doubleClicked(self,view):
-        if Gui.Control.activeDialog():return False
-        obj=view.Object;obj.Document.openTransaction("Edit "+obj.Label)
-        try:Gui.Control.showDialog(WallTaskPanel(obj,self.kind))
-        except Exception:obj.Document.abortTransaction();raise
-        return True
+        obj=view.Object
+        return open_feature_editor(obj,"Edit "+obj.Label,lambda:WallTaskPanel(obj,self.kind))
+
     def dumps(self):return self.kind
     def loads(self,state):self.kind=state or "Offset"
 

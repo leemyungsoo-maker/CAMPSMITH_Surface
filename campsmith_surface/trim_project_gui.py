@@ -8,7 +8,7 @@ from .gui import QtWidgets,QtCore,subobject_ref
 from .loft import connected_edge_names,normalize_refs
 from .edit import is_datum_plane
 from .selection_preview import ChainOverlay,flatten_refs
-from .input_selection import InputSelection,selected_entries,pairs
+from .input_selection import InputSelection,selected_entries,pairs,open_feature_editor
 from .trim_project import (TRIM_TOOLS,PROJECTIONS,DIRECTIONS,PLANE_NORMALS,
                            create_trim,create_projection,_direction,_nearest_index,
                            _placement,_compound)
@@ -423,11 +423,9 @@ class TrimProjectView:
     def getIcon(self):return icon_path("trim.svg" if self.kind=="Trim Surface" else "project.svg")
     def claimChildren(self):return []
     def doubleClicked(self,vobj):
-        if Gui.Control.activeDialog():return False
-        obj=vobj.Object;obj.Document.openTransaction("Edit "+self.kind)
-        try:Gui.Control.showDialog(TrimPanel(obj) if self.kind=="Trim Surface" else ProjectionPanel(obj))
-        except Exception:obj.Document.abortTransaction();raise
-        return True
+        obj=vobj.Object
+        return open_feature_editor(obj,"Edit "+self.kind,lambda:TrimPanel(obj) if self.kind=="Trim Surface" else ProjectionPanel(obj))
+
     def dumps(self):return self.kind
     def loads(self,state):self.kind=state or "Trim Surface"
 

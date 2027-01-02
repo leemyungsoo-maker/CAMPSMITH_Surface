@@ -49,6 +49,12 @@ def make_boundary(curves,edges,tangents=(),curvatures=(),internal=(),curve_tange
         raise ValueError("Internal Curves must be sketches or standalone curves.")
     if any(_same_geometry(e,b) for _,_,e in inner for b in wire_edges):
         raise ValueError("An internal curve cannot also be a boundary edge.")
+    if not inner and len(curve_records)==2 and len(edge_items)==5 and max(orders)<=1:
+        from .guided_region import automatic_center_guide,guided_region_filling
+        guide=automatic_center_guide(wire_edges,[e for _,_,e in curve_records],supports,orders)
+        if guide is not None:
+            region=guided_region_filling(wire_edges,[guide],supports,orders)
+            if region is not None:return region
     return constrained_filling(wire,wire_edges,supports,orders,[e for _,_,e in inner],
                                precise_g1=bool(curve_keys) or all(o==1 for o in orders))
 

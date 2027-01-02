@@ -304,7 +304,7 @@ def _elliptic_bowl(edges,internal):
     return None
 
 
-def constrained_filling(wire,edges,supports,orders,internal=(),precise_g1=False):
+def constrained_filling(wire,edges,supports,orders,internal=(),precise_g1=False,strict_patch=False):
     """Common safe solver for Patch and Boundary Surface (per-edge orders)."""
     if len(edges)!=len(supports) or len(edges)!=len(orders):
         raise ValueError("Invalid boundary constraints.")
@@ -357,7 +357,7 @@ def constrained_filling(wire,edges,supports,orders,internal=(),precise_g1=False)
         except ValueError:pass
     errors=[]
     precise_g1=precise_g1 and not internal and len(edges)>=4 and any(orders) and max(orders)==1
-    graph_tried=False;refined_graph_tried=False;graph_guide=None
+    graph_tried=False;refined_graph_tried=False;graph_guide=None;rounded_tried=False
     # First use the original resolution, then a denser approximation only
     # if a G1/G2 solution needs refinement. Never downgrade continuity.
     settings=[(25,3,8,12,bound,supports)]
@@ -390,6 +390,14 @@ def constrained_filling(wire,edges,supports,orders,internal=(),precise_g1=False)
             if len(result.Faces)!=1:raise ValueError("Filling did not produce exactly one face.")
             face=result.Faces[0]
             if face.isNull() or not face.isValid():raise ValueError("Filling is not a valid face.")
+            if strict_patch and not rounded_tried:
+                # The native approximation is an interior shape reference
+                # only. A planar rounded rectangle with uniform G1
+                # supports has an independently verified analytic graph.
+                rounded_tried=True
+                from .rounded_patch import rounded_rectangle_cap
+                cap=rounded_rectangle_cap(wire,edges,supports,face,BOUNDARY_TOL,TANGENT_TOL)
+                if cap is not None:return cap
             if filler.G0Error()>BOUNDARY_TOL:raise ValueError("Boundary/internal tolerance exceeded 0.0001 mm.")
             if any(orders) and filler.G1Error()>TANGENT_TOL:
                 raise ValueError("Filling tangent tolerance exceeded 0.5 degrees.")
@@ -404,15 +412,26 @@ def constrained_filling(wire,edges,supports,orders,internal=(),precise_g1=False)
             for e,s,order in zip(edges,supports,orders):
                 if order:_check_tangent(face,e,s)
                 if order==2:_check_curvature(face,e,s)
-            if precise_g1:
+            if precise_g1 or strict_patch:
                 from .precise_boundary import verify_face,graph_filling
-                try:verify_face(face,edges,supports,orders,BOUNDARY_TOL)
+                try:
+                    verify_face(face,edges,supports,orders,BOUNDARY_TOL)
+                    if strict_patch:
+                        # Include endpoints and a dense independent check
+                        # of the native output, rather than trusting the
+                        # pre-approximation MakeFilling error estimate.
+                        for edge,support in zip(edges,supports):
+                            for p in edge.discretize(129):
+                                a=unit(face.normalAt(*face.Surface.parameter(p)))
+                                b=unit(support.normalAt(*support.Surface.parameter(p)))
+                                if abs(a.dot(b))<math.cos(TANGENT_TOL):
+                                    raise ValueError("Final Patch exceeds G1 tangent tolerance (0.5 degrees).")
                 except Exception:
-                    if not graph_tried:
+                    if precise_g1 and not graph_tried:
                         graph_tried=True;graph_guide=face
                         exact=graph_filling(edges,supports,orders,face,BOUNDARY_TOL,TANGENT_TOL)
                         if exact is not None:return exact
-                    elif not refined_graph_tried:
+                    elif precise_g1 and not refined_graph_tried:
                         # A higher-resolution graph fit tracks the
                         # original native guide's trimmed interior when
                         # the smaller representation cannot satisfy G1.
@@ -423,6 +442,12 @@ def constrained_filling(wire,edges,supports,orders,internal=(),precise_g1=False)
             return face
         except Exception as exc:
             errors.append(str(exc) or "Native constrained filling failed.")
+    if strict_patch:
+        # A failed native filling need not prevent an eligible exact rim
+        # from being filled using its own geometry and support normals.
+        from .rounded_patch import rounded_rectangle_cap
+        cap=rounded_rectangle_cap(wire,edges,supports,None,BOUNDARY_TOL,TANGENT_TOL)
+        if cap is not None:return cap
     raise ValueError(errors[-1]+" Check boundary/support compatibility.") from None
 
 
@@ -445,7 +470,8 @@ def make_patch(edges, mode=PATCH_MODES[0], supports=None):
     order=PATCH_MODES.index(mode)
     if order and (not supports or len(supports)!=len(edges)):
         raise ValueError("G1/G2 requires an adjacent support face for every boundary edge.")
-    return constrained_filling(wire,edges,supports if order else [None]*len(edges),[order]*len(edges))
+    return constrained_filling(wire,edges,supports if order else [None]*len(edges),[order]*len(edges),
+                               precise_g1=(order==1),strict_patch=(order==1))
 
 
 def join_patch(source,patch):

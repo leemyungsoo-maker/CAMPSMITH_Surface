@@ -3,6 +3,7 @@
 import FreeCAD as App
 import FreeCADGui as Gui
 from .task_status import StatusLabel
+from .input_selection import open_feature_editor
 from .gui import QtWidgets,subobject_ref
 from .offset_thickness import JOINS,DIRECTIONS,create_wall
 from . import icon_path,SURFACE_COLOR,SURFACE_LINE_COLOR
@@ -134,11 +135,9 @@ class WallViewProvider:
     def getIcon(self):return icon_path(self.kind.lower()+".svg")
     def claimChildren(self):return []
     def doubleClicked(self,vobj):
-        if Gui.Control.activeDialog():return False
-        obj=vobj.Object;obj.Document.openTransaction("Edit "+obj.Label)
-        try:Gui.Control.showDialog(WallPanel(obj,self.kind))
-        except Exception:obj.Document.abortTransaction();raise
-        return True
+        obj=vobj.Object
+        return open_feature_editor(obj,"Edit "+obj.Label,lambda:WallPanel(obj,self.kind))
+
     def dumps(self):return self.kind
     def loads(self,state):self.kind=state or "Thickness"
 

@@ -9,6 +9,27 @@ viewport/tree clicks; Ctrl keeps multi-input roles armed. No global selection pr
 import FreeCADGui as Gui
 
 
+def open_feature_editor(obj, transaction, panel_factory):
+    """Edit saved inputs without carrying a tree selection into the view.
+
+    This is deliberately separate from new-command activation: startup
+    preselection must still be captured for new features. The panel reads
+    persistent feature properties, so clearing the GUI selection here
+    cannot remove its input references or its own preview overlays.
+    """
+    if Gui.Control.activeDialog():return False
+    Gui.Selection.clearSelection()
+    obj.Document.openTransaction(transaction)
+    try:Gui.Control.showDialog(panel_factory())
+    except Exception:
+        obj.Document.abortTransaction()
+        raise
+    # Dialog setup may change visibility/recompute the preview. Clear only
+    # FreeCAD's actual selection, not the panel's registered input state.
+    Gui.Selection.clearSelection()
+    return True
+
+
 def selected_entries(doc, exclude=None):
     from .gui import subobject_ref
     out=[]

@@ -14,7 +14,7 @@ from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .loft import create_loft, profile_wire, normalize_refs, SurfaceLoft, profile_edge_names, get_profile_refs, set_profile_refs
 from .segments import SPAN_MODES
 from .selection_preview import ChainOverlay,flatten_refs
-from .input_selection import InputSelection,selected_entries,pairs,recompute_preview
+from .input_selection import InputSelection,selected_entries,pairs,recompute_preview,open_feature_editor
 from .end_conditions import CONDITIONS,unit
 from .rail_loft import rail_wire,JOIN_TOL
 import math
@@ -563,17 +563,9 @@ class LoftViewProvider:
     def getIcon(self):
         return icon_path("loft.svg")
 
-    def doubleClicked(self, vobj):
-        if Gui.Control.activeDialog():
-            return False
-        obj = vobj.Object
-        obj.Document.openTransaction("Edit Surface Loft")
-        try:
-            Gui.Control.showDialog(LoftPanel(obj))
-        except Exception:
-            obj.Document.abortTransaction()
-            raise
-        return True
+    def doubleClicked(self,vobj):
+        obj=vobj.Object
+        return open_feature_editor(obj,"Edit Surface Loft",lambda:LoftPanel(obj))
 
     def dumps(self):
         return None

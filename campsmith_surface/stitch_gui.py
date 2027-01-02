@@ -4,7 +4,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from .task_status import StatusLabel
 from .gui import QtWidgets,subobject_ref
-from .input_selection import InputSelection,selected_entries,recompute_preview
+from .input_selection import InputSelection,selected_entries,recompute_preview,open_feature_editor
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .stitch import create_stitch,DEFAULT_TOLERANCE,MIN_TOLERANCE,MAX_TOLERANCE
 
@@ -128,11 +128,9 @@ class StitchViewProvider:
         vobj.Proxy=self;vobj.ShapeColor=SURFACE_COLOR;vobj.LineColor=SURFACE_LINE_COLOR
     def getIcon(self):return icon_path("stitch.svg")
     def doubleClicked(self,vobj):
-        if Gui.Control.activeDialog():return False
-        obj=vobj.Object;obj.Document.openTransaction("Edit Stitch")
-        try:Gui.Control.showDialog(StitchPanel(obj))
-        except Exception:obj.Document.abortTransaction();raise
-        return True
+        obj=vobj.Object
+        return open_feature_editor(obj,"Edit Stitch",lambda:StitchPanel(obj))
+
     def dumps(self):return None
     def loads(self,state):pass
 

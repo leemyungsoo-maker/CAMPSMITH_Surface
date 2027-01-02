@@ -4,7 +4,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from .task_status import StatusLabel
 from .gui import QtWidgets,subobject_ref
-from .input_selection import InputSelection,selected_entries,recompute_preview
+from .input_selection import InputSelection,selected_entries,recompute_preview,open_feature_editor
 from .selection_preview import ChainOverlay
 from .edit import PLANES,FILLET_MODES,create_mirror,create_fillet,plane_from_ref,is_datum_plane
 from . import icon_path,SURFACE_COLOR,SURFACE_LINE_COLOR
@@ -264,11 +264,9 @@ class EditViewProvider:
     def getIcon(self):return icon_path(self.kind.lower()+".svg")
     def claimChildren(self):return []
     def doubleClicked(self,vobj):
-        if Gui.Control.activeDialog():return False
-        obj=vobj.Object;obj.Document.openTransaction("Edit "+self.kind)
-        try:Gui.Control.showDialog(EditPanel(obj,self.kind))
-        except Exception:obj.Document.abortTransaction();raise
-        return True
+        obj=vobj.Object
+        return open_feature_editor(obj,"Edit "+self.kind,lambda:EditPanel(obj,self.kind))
+
     def dumps(self):return self.kind
     def loads(self,state):self.kind=state or "Mirror"
 

@@ -4,7 +4,7 @@ import unittest,math
 import FreeCAD as A,Part
 from campsmith_surface.cross_profile import crossing_profile_filling
 from campsmith_surface.multi_profile import multi_profile_filling
-from campsmith_surface.guided_region import guided_region_filling
+from campsmith_surface.guided_region import guided_region_filling,automatic_center_guide
 from campsmith_surface.patch import constrained_filling,_check_tangent
 from campsmith_surface.end_conditions import distance
 V=A.Vector
@@ -84,6 +84,13 @@ class CrossAndGuidedTests(unittest.TestCase):
         g=Part.makeLine(startC,endC)
         edges=[right,left,a,b,eL,mid,eR]
         supports=[None,None,a.extrude(V(0,-10,0)).Faces[0],b.extrude(V(0,-10,0)).Faces[0],None,None,None]
+        inferred=automatic_center_guide(edges,[right,left],supports,[0]*7)
+        self.assertIsNotNone(inferred)
+        self.assertLessEqual(max(distance(p,g) for p in inferred.discretize(17)),1e-7)
+        # Different actual rails must not receive an artificial symmetry ridge.
+        asymmetric=rail(startR,outerR,-1)
+        self.assertIsNone(automatic_center_guide([asymmetric]+edges[1:],
+                          [asymmetric,left],supports,[0]*7))
         for orders in ([0]*7,[0,0,1,1,0,0,0]):
             f=guided_region_filling(edges,[g],supports,orders)
             self.verify(f,edges+[g])

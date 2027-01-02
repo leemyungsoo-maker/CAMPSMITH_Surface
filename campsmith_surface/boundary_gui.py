@@ -9,7 +9,7 @@ from .patch import boundary_chain
 from .boundary import create_boundary, SurfaceBoundary
 from .loft import _world_shape
 from .selection_preview import ChainOverlay
-from .input_selection import selected_entries,InputSelection,recompute_preview
+from .input_selection import selected_entries,InputSelection,recompute_preview,open_feature_editor
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 
 
@@ -381,11 +381,9 @@ class BoundaryViewProvider:
         vobj.Proxy=self;vobj.ShapeColor=SURFACE_COLOR;vobj.LineColor=SURFACE_LINE_COLOR
     def getIcon(self):return icon_path("boundary.svg")
     def doubleClicked(self,vobj):
-        if Gui.Control.activeDialog():return False
-        obj=vobj.Object;obj.Document.openTransaction("Edit Boundary Surface")
-        try:Gui.Control.showDialog(BoundaryPanel(obj))
-        except Exception:obj.Document.abortTransaction();raise
-        return True
+        obj=vobj.Object
+        return open_feature_editor(obj,"Edit Boundary Surface",lambda:BoundaryPanel(obj))
+
     def dumps(self):return None
     def loads(self,state):pass
 
