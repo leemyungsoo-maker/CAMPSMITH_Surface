@@ -2,7 +2,9 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.15.1 — Center-normal Extrude from a closed nonplanar surface boundary, Fillet and Full Round normalization of reversed filled-offset solids, and an exact-radius, uniformly scaled numerical retry for Constant Radius Fillet. Recovered fillets must pass BRep and BOP checks at the original scale.
+Version 0.15.2 — Exact Full Round for verified constant-width capsule rims, including filled 3D Offset solids with spline/offset walls. Rebuild the complete lip with an analytic semicircular sweep at the computed radius and validate the solid and G1 seam continuity. Add exact concave plane/cylinder junction Fillet recovery and regression coverage for complex intersections.
+
+Previous 0.15.1 — Center-normal Extrude from a closed nonplanar surface boundary, Fillet and Full Round normalization of reversed filled-offset solids, and an exact-radius, uniformly scaled numerical retry for Constant Radius Fillet. Recovered fillets must pass BRep and BOP checks at the original scale.
 
 Previous 0.15.0 — Preselected geometry is registered automatically on command activation (Loft/Sweep preselection means profiles; path/rails are picked later). Curved-face center-normal Extrude with Reverse direction, partial Unstitch, automatic and manual Offset/Thickness previews with whole-source face display, projected-curve recovery across sewn face seams, Reflection/Zebra selection material handling, and red task-panel error messages.
 
@@ -674,8 +676,15 @@ displayed read-only. The entire middle face must disappear, with sampled G1
 tangency to both adjacent faces. The result can have more than one tangent
 rounding face (for example, the two toroidal sections at a round tube lip).
 If the native simultaneous fillet fails precisely at the full radius, the
-solver tries the two individual exact-radius fillets and combines them. It
-never reduces the radius to leave a narrow flat strip. Use Show source for
+solver tries exact geometric reconstruction of a verified segmented capsule
+rim (two straight sides and constant-radius semicircular ends, with a
+constant-width planar band and straight extruded walls). It replaces the band
+with an analytic semicircular sweep and sews it to the unchanged lower faces.
+Every original wall must match the analytic extrusion within 0.00001 mm;
+the new seams must be G1, and the result must be one valid solid passing
+BOPCheck. For other geometries the solver tries the two individual exact-radius
+fillets and combines them. It never reduces the radius to leave a narrow flat
+strip. Use Show source for
 selection to change selected edges after a successful preview. The source can
 be hidden on acceptance and is retained as a linked feature.
 
@@ -691,6 +700,14 @@ enlarging a temporary copy and its requested radius, then restoring the
 original size. Recovered results must pass both BRep and BOP checks and
 preserve the shell/solid type and modeling tolerance. Neither the source
 feature nor the requested radius is altered.
+
+When native constant-radius construction fails at a single concave circular
+junction between an exterior cylinder and a perpendicular plane, the
+analytic fallback builds an exact-radius torus and trims it to the selected
+arc and planar support. It also handles a connected shell whose planar
+openings can be temporarily capped, provided every cap and original opening
+can be restored unchanged. Both tangent contacts and the final BOP check
+must pass; other unsupported junctions are not approximated.
 
 Initial Full Round support is for a single pair of opposite edges with a
 constant radius along them. Narrowing/twisting faces and unsupported complex

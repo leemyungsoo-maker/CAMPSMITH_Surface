@@ -258,6 +258,12 @@ def full_round_shape(source, names):
         result = source.makeFillet(radius, edges)
         return _verify(source, result, middle, sides), radius
     except Exception:
+        if convex and source.Solids:
+            try:
+                from .full_round_rim import capsule_rim
+                return capsule_rim(source, middle, radius), radius
+            except Exception:
+                pass  # Not a verified analytic rim; retain the general fallback.
         # OCCT can reject the simultaneous exact-limit fillets. Construct
         # each fillet individually at the exact same radius, then combine.
         # Never shrink the radius to leave a thin remnant of the middle face.

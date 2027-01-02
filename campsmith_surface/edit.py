@@ -187,6 +187,11 @@ def fillet_shape(source,names,radius):
     for factor in (10.,4.):
         try:return _scaled_fillet(source,edges,radius,factor)
         except Exception:pass
+    if len(edges)==1:
+        try:
+            from .concave_fillet import concave_cylinder_fillet
+            return concave_cylinder_fillet(source,edges[0],radius)
+        except Exception:pass
     raise ValueError("Could not create a valid fillet at this radius.")
 
 
