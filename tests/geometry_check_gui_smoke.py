@@ -80,9 +80,11 @@ try:
     panel.copy_button.click()
     assert len(doc.Objects)==3 and not panel.copy_button.isEnabled()
     assert "Geometry check failed" in panel.result.toPlainText()
+    assert panel.status.is_error and "failed" in panel.status.text()
     surface.Shape=Part.makePlane(4,5);doc.recompute()
     panel.check_button.click()
     assert panel.copy_button.isEnabled() and len(doc.Objects)==3
+    assert not panel.status.is_error and not panel.status.styleSheet()
     panel.copy_button.click()
     assert len(doc.Objects)==4 and abs(copy.Shape.Area-200)<1e-7
     panel.reject()

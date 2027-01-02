@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Spatial curves, trimmed surface holes, cap and persistence regressions."""
-import os,tempfile,unittest
+import math,os,tempfile,unittest
 import FreeCAD as A,Part,PartDesign,Sketcher
-from campsmith_surface.extrude import build_extrude,create_extrude
+from campsmith_surface.extrude import build_extrude,create_extrude,_face_center_normal
 from campsmith_surface.trim_project import create_projection,create_trim,trim_regions
 from campsmith_surface.patch import boundary_chain,free_edge_indices,build_patch
 from campsmith_surface.boundary import make_boundary
@@ -88,8 +88,23 @@ class DirectionalExtrudeTests(unittest.TestCase):
         j=min(range(len(trim.Shape.Faces)),key=lambda i:trim.Shape.Faces[i].Area)
         face=trim.Shape.Faces[j];face_name="Face"+str(j+1)
         edge_name="Edge"+str(next(i+1 for i,e in enumerate(trim.Shape.Edges) if e.isSame(face.Edges[0])))
-        with self.assertRaisesRegex(ValueError,"no single normal"):
-            build_extrude([(trim,[face_name])],3)
+        # A freeform trimmed surface uses its own centroid, not the UV
+        # center of the full parent surface, as a straight extrusion axis.
+        _,pairs,_=Part.Vertex(face.CenterOfMass).distToShape(face)
+        uv=face.Surface.parameter(pairs[0][1])
+        normal=face.normalAt(*uv)
+        self.assertGreater(abs(normal.x),.01)
+        for reverse in (False,True):
+            s,method,_=build_extrude([(trim,[face_name])],3,reverse)
+            self.assertTrue(s.isValid());self.assertFalse(s.Solids)
+            self.assertIn("center normal",method)
+            s.check(True)
+            self.assertEqual(len(s.Faces),1)
+            for point in face.Edges[0].discretize(17):
+                self.assertLess(distance(point,s),1e-4)
+                self.assertLess(distance(point+normal*(-3 if reverse else 3),s),1e-4)
+        with self.assertRaisesRegex(ValueError,"nonplanar edge/curve"):
+            build_extrude([(trim,[edge_name])],3)
         for sub in (face_name,edge_name):
             for reverse in (False,True):
                 s,method,_=build_extrude([(trim,[sub])],3,reverse,direction="Z")
@@ -101,6 +116,39 @@ class DirectionalExtrudeTests(unittest.TestCase):
                     self.assertLess(distance(point+V(0,0,-3 if reverse else 3),s),1e-4)
         e=create_extrude(self.doc,[(trim,[face_name])]);e.Direction="Z"
         self.doc.recompute();self.assertEqual(e.StatusMessage,"OK")
+
+    def test_cylindrical_button_center_normal_and_orientation(self):
+        n=V(math.sqrt(.5),math.sqrt(.5),0)
+        tube=self.feat("CurvedHousing",Part.makeCylinder(10,20).Faces[0])
+        # A circle outside the underlying cylinder at an oblique angle,
+        # followed by projection and trim, models a circular button.
+        circle=self.feat("ButtonOutline",Part.makeCircle(2,n*15+V(0,0,8),n))
+        direction=self.feat("ProjectionDirection",Part.makeLine(V(),-n))
+        projection=create_projection(self.doc,[(circle,[])],[(tube,[])])
+        projection.Direction="Selected";projection.DirectionReference=(direction,["Edge1"])
+        self.doc.recompute();self.assertEqual(projection.StatusMessage,"OK")
+        parts=trim_regions(tube.Shape,"Curves on surface",[(projection,[])],extend=False)
+        face=min(parts,key=lambda s:s.Area)
+        self.assertLess(face.Area,20)
+        self.assertGreater(distance(face.CenterOfMass,face),.01)
+        for flipped in (False,True):
+            f=face.copy()
+            if flipped:f.reverse()
+            obj=self.feat("ButtonFace",f)
+            expected=n*(-1 if flipped else 1)
+            self.assertLess((_face_center_normal(f)-expected).Length,1e-5)
+            for rev in (False,True):
+                result,method,_=build_extrude([(obj,["Face1"])],3,rev)
+                self.assertTrue(result.isValid());self.assertFalse(result.Solids)
+                self.assertIn("center normal",method)
+                self.assertEqual(len(result.Faces),len(f.Edges))
+                for e in f.Edges:
+                    for point in e.discretize(17):
+                        self.assertLess(distance(point,result),1e-4)
+                        self.assertLess(distance(point+expected*(-3 if rev else 3),result),1e-4)
+                result.check(True)
+        with self.assertRaisesRegex(ValueError,"unique center normal"):
+            build_extrude([(tube,["Face1"])],3)
 
     def test_planar_face_boundary_with_hole(self):
         plane=Part.makePlane(10,10).cut(Part.Face(Part.Wire([Part.makeCircle(2,V(5,5,0))])))

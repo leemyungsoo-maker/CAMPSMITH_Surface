@@ -5,6 +5,7 @@ import FreeCADGui as Gui
 
 from . import icon_path
 from .gui import QtCore, QtWidgets
+from .task_status import StatusLabel
 from .reflection_view import MODES, FaceEffects, read_environment_image, texture_path
 
 ICONS = {"Standard View": "standard_view.svg", "Reflection View": "reflection_view.svg", "Zebra View": "zebra_view.svg"}
@@ -220,7 +221,7 @@ class ViewSettingsDialog(QtWidgets.QDialog):
         buttons.addWidget(browse)
         buttons.addWidget(default)
         box.addLayout(buttons)
-        self.details = QtWidgets.QLabel()
+        self.details = StatusLabel()
         self.details.setWordWrap(True)
         box.addWidget(self.details)
         layout.addWidget(group)
@@ -246,7 +247,7 @@ class ViewSettingsDialog(QtWidgets.QDialog):
             self.details.setText("{} × {} pixels".format(image.width(), image.height()))
             return True
         except Exception as exc:
-            self.details.setText(str(exc))
+            self.details.setText(str(exc),error=True)
             return False
 
     def browse(self):

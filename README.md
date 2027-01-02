@@ -2,7 +2,9 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.14.0 — Exact Wrap Curve for cylindrical and normal straight-extruded surfaces, independently selectable Loft sections on the same source object, unified input selection, B-spline trimming and face/edge extrusion improvements, closed-path Sweep improvements, independent Offset and Thickness panels, separate Geometry Check and Copy actions, and refreshed command icons.
+Version 0.15.0 — Preselected geometry is registered automatically on command activation (Loft/Sweep preselection means profiles; path/rails are picked later). Curved-face center-normal Extrude with Reverse direction, partial Unstitch, automatic and manual Offset/Thickness previews with whole-source face display, projected-curve recovery across sewn face seams, Reflection/Zebra selection material handling, and red task-panel error messages.
+
+Previous 0.14.0 — Exact Wrap Curve for cylindrical and normal straight-extruded surfaces, independently selectable Loft sections on the same source object, unified input selection, B-spline trimming and face/edge extrusion improvements, closed-path Sweep improvements, independent Offset and Thickness panels, separate Geometry Check and Copy actions, and refreshed command icons.
 
 Previous 0.13.1 — higher-resolution Reflection and Zebra inspection (2048×2048 default maps, custom PNG/JPG maps up to 4096×4096, optional fine display mesh). Modeling commands remain unchanged.
 
@@ -22,13 +24,21 @@ and select **Campsmith Surface** from the workbench selector.
 ## Unified input selection
 
 The task panels for Trim Surface, Projected Curve, Loft, Extrude, Sweep,
-Revolve, Boundary Surface, Patch, Stitch, Unstitch, Blend Curve, Mirror and
-Fillet now use the same explicit input-selection controls.
+Revolve, Boundary Surface, Patch, Stitch, Unstitch, Blend Curve, Mirror,
+Fillet, Offset, Thickness and Wrap Curve use the same input-selection controls.
 
-- Open the command with all input buttons idle. Select suitable objects,
-  edges, or faces in the viewport/tree first and click the relevant button
-  to register them immediately; or click the button first to enter
+- Select compatible objects, edges, or faces before opening the command
+  to register them automatically. All input buttons still start idle,
+  including when there is no preselection. Existing features opened for
+  editing keep their saved inputs. After opening, select geometry and click
+  the relevant input button, or click the button first to enter
   **Selecting...**, then pick the input.
+- Loft and Sweep always interpret startup preselection as profiles. Rails,
+  sweep path and optional guide are selected later with their own buttons.
+  Boundary Surface startup picks are boundary inputs, not internal curves.
+  Projection and Wrap distinguish compatible curves from faces; Trim
+  registers an unambiguous source and explicitly selected datum cutter
+  but leaves multiple possible source surfaces for explicit assignment.
 - A normal successful click returns the button to its original label.
   Hold Ctrl while selecting to keep multi-input roles armed; click the
   active button again to finish. Selecting another input button cancels
@@ -45,6 +55,9 @@ Fillet now use the same explicit input-selection controls.
   its output-run Keep Point selection. Those output selections are active
   while input buttons are idle. Fillet keeps the source visible while
   its edge picker is armed; Clear edges starts a new selection.
+- Task-panel status messages show unmet required inputs, incompatible
+  conditions and calculation errors in red. Normal selection instructions,
+  calculation progress and successful previews retain the theme text color.
 - Geometry Check & Copy checks a preselected object immediately without
   copying, and offers a source picker when no suitable source is selected.
   Check can be repeated and Copy is an explicit separate action.
@@ -59,7 +72,7 @@ plane/attachment workflow. FreeCAD controls the actual dialog for the installed 
 
 1. Create two or more sketches or wire objects on separate planes.
 2. Select them in the order the surface should pass through them (Ctrl-click).
-3. In Campsmith Surface, click **Loft**, then **Add selection** to register the profiles.
+3. In Campsmith Surface, click **Loft** to register the selected profiles immediately. Rail Curves are selected separately after the command opens.
 4. Add or remove profiles, change their order, or choose Ruled surface.
    The profile list and transient numbers in the 3D view match the Span Type table;
    numbers update on reordering and disappear when the task panel closes.
@@ -247,9 +260,15 @@ The cutter is not included in the result. Region selection is saved as
 points in the source's local coordinates. A tool that does not separate
 the source is rejected. General freeform NURBS cutter faces are used at
 their existing extent; seam-relocation retries are not implemented.
-On-surface trimming requires the selected curve to lie on the source
-within 0.00001 mm; open curves may be extended tangentially in a face's
-parameter domain, but complex extensions can still fail.
+On-surface trimming normally requires the selected curve to lie on the
+source within 0.00001 mm. If a complete linked directional Projected
+Curve on that exact source crosses a tolerant sewn boundary, Trim can
+retry with the original bounded projection sheet after verifying the
+regenerated curves match the selected result. The retry does not apply
+to selected subsets, Keep Point outputs or different targets, and never
+adds sections from an unselected projection side. Open curves may be
+extended tangentially in a face's parameter domain, but complex extensions
+can still fail.
 
 ## Projected Curve
 
@@ -270,8 +289,13 @@ not a projection into an existing sketch.
 - **Along Direction** (default): sweeps the source curve into a sheet and
   sections it against the bounded target faces. If OCCT section edges miss
   the tolerance, a kernel parallel-projection retry is checked against both
-  the original swept sheet and target faces. Automatic uses each sketch's
-  normal, trying the reverse only when a chain misses the targets. If both
+  the original swept sheet and target faces. When those paths fail at a
+  sewn boundary, recover actual shared edges of the face and swept-sheet
+  fragments using the same boolean operation as Trim. Keep the 0.00001 mm
+  geometric tolerance on the underlying surface and direction; only the
+  bounded-edge check may use the existing local BRep boundary/curve
+  tolerances (capped at 0.1 mm). No blanket tolerance increase or input
+  surface adjustment is made. Automatic uses each sketch's normal, trying the reverse only when a chain misses the targets. If both
   directions intersect, the normal direction takes priority. Standalone
   curve features need a direction. Choose X/Y/Z or
   select a straight edge, origin/Datum axis, planar face or Datum plane.
@@ -344,7 +368,7 @@ Loft interpolates between section profiles (with an optional two-rail mode). Swe
 
 ## Patch
 
-1. Click **Patch**, then **Add selection** to pick one closed boundary (or preselect its edges and click Add selection).
+1. Preselect the closed boundary and click **Patch**, or open Patch and use **Add selection** to pick the boundary.
 2. With Chain Selection on, clicking a naked shell edge selects only its
    connected free-boundary loop, not the other end or internal seams.
 3. Choose **G0** or **G1** and inspect the
@@ -401,22 +425,35 @@ end loops and is manually triggered to avoid expensive tests on every edit.
 
 ## Unstitch
 
-Select a compound, shell or solid, then click **Unstitch** beside Stitch.
+Select the faces to detach, then click **Unstitch** beside Stitch. The
+default **Selected Faces** mode registers preselected faces automatically.
+Select additional faces with **Use selected object / faces** and Ctrl;
+remove unwanted picks with Remove or Clear. Selecting only the whole
+object registers the source but does not automatically split it.
 
-- **By Region**: separate a surface compound into its constituent faces or
+- **Selected Faces** (default): create exactly two linked surface outputs,
+  Remaining and Separated, from the unselected and selected faces.
+  Existing shared edges are preserved without re-sewing, refitting or
+  changing the original source. Each connected group remains a shell
+  (or a single face); disconnected groups are kept in one compound
+  object per output. The result list shows both face counts before OK.
+  At least one selected and one remaining face are required.
+- **By Region** (explicit full split): separate a surface compound into its constituent faces or
   shells, preserving the individual trimmed regions. Nested compounds are
   traversed; compounds containing solid or non-surface parts require
   **By Face** instead.
-- **By Face**: extract every individual trimmed face from a surface compound,
+- **By Face** (explicit full split): extract every individual trimmed face from a surface compound,
   shell or solid. A single-face object has nothing to separate.
 - Each output is a separate, editable Part feature linked to the original
   object. **Hide source after OK** is on by default. The original remains
   available, and the separate results can be selected, moved independently
   or stitched again. Standard Placement edits are retained as the source
   recomputes or changes its location.
-- Outputs are indexed by the source's region or face order. If the count
-  changes, a new Unstitch is required; if topology reorders but the count
-  stays the same, verify the extracted regions after editing.
+- Partial outputs retain explicit linked face references and the original
+  face count. Legacy full-split outputs use the source's region or face
+  order. If the count changes, a new Unstitch is required; if topology
+  reorders but the count stays the same, verify the extracted regions
+  after editing.
 
 
 ## Extrude
@@ -424,8 +461,11 @@ Select a compound, shell or solid, then click **Unstitch** beside Stitch.
 Select a sketch, standalone wire, connected edges, or a single face of an
 existing surface, then click **Extrude** and Add selection. Direct face
 selection extrudes the face's true boundary loops (including holes;
-excluding periodic seams) into open walls without caps. For a nonplanar
-face use X/Y/Z or Selected direction; Normal works for planar faces.
+excluding periodic seams) into open walls without caps. On a curved face,
+Normal uses the oriented surface normal at the closest point to the trimmed
+face's area centroid. The whole boundary translates along this one direction
+(useful for buttons on curved housings). Reverse direction flips that axis.
+If the center normal is ambiguous, choose X/Y/Z or Selected direction.
 Taper and start fillet require a curve/edge profile rather than direct
 face selection. In **Normal** mode Chain Selection expands only
 connected edges on the picked profile plane (and only free boundary edges
@@ -438,7 +478,8 @@ guessing a plane. Set the axial **Length** and optional
 for other planar wires a deterministic plane normal is used. A lone straight
 surface edge needs a unique planar adjacent face to determine a plane.
 
-- **Direction**: Normal (default) retains the original planar behavior.
+- **Direction**: Normal (default) retains the original planar behavior and
+  supports the center normal of a trimmed curved face.
   X, Y and Z use world axes; Selected uses a straight edge, axis, planar
   face or datum plane. Click Pick direction, then select the support.
   Explicit directions allow nonplanar profiles and expand the connected
@@ -694,6 +735,8 @@ tangent breaks across patches; the result depends on display tessellation
 not proof of G1/G2. Standard View is always available for normal selection
 feedback and material colors.
 
+Inspection uses a white per-triangle material binding to avoid the native whole-face-set texture-disable path during subelement highlighting. The native face-selection overlays keep the user’s FreeCAD highlight and selection colors; input selection and display properties remain unchanged.
+
 ## Offset Surface and Thickness
 
 The Edit Surface toolbar now uses independent CAMPSMITH **3D Offset** and
@@ -705,16 +748,19 @@ workbench can independently improve or replace its modelling logic.
 No Part Design Body or BaseFeature is required.
 
 - **3D Offset:** select a surface, connected faces or a solid. Set the
-  signed Distance; enable **Fill offset** for a surface to produce a solid wall.
+  signed Distance; enable **Fill offset** for a surface to produce a solid wall. Whole-object selection lists every face explicitly while retaining the original shell or solid as the calculation input. Remove faces from the list to offset a subset.
 - **Thickness:** select a solid's opening faces to remove, or select an open
   surface to thicken directly into a solid wall.
 - Both use the same explicit picking controls as other CAMPSMITH commands,
   including preselection and Ctrl multi-selection of faces.
 - Both expose signed distance (default +1 mm), Skin/Pipe/RectoVerso mode,
   Arc/Tangent/Intersection join, optional intersection/self-intersection,
-  tolerance (default 0.0001 mm) and optional Refine (off by default).
+  tolerance (the native Part Offset default of 0.0000001 mm for new 3D Offset features, 0.0001 mm for Thickness) and optional Refine (off by default). Existing features retain their saved tolerance.
   Kernel support depends on the source geometry and FreeCAD/OCCT version.
-- Use **Update preview** or OK to calculate. The source object is retained
+- **Auto preview** is enabled by default: selection and parameter changes
+  recalculate after a short pause, once input picking is finished. Disable
+  it for expensive models and use **Update preview** or OK to calculate.
+  The source object is retained
   as a parametric reference; **Hide source on OK** controls its visibility.
   Double-click the new feature to edit it. Basic result validity is checked;
   use Geometry Check & Copy for more detailed validation.

@@ -2,6 +2,7 @@
 """Task panel for creating and editing a bounded surface patch."""
 import FreeCAD as App
 import FreeCADGui as Gui
+from .task_status import StatusLabel
 from .gui import QtWidgets,QtCore,subobject_ref,chain_preference
 from .selection_preview import ChainOverlay,flatten_refs
 from .input_selection import InputSelection,selected_entries,recompute_preview
@@ -53,7 +54,7 @@ class PatchPanel:
         self.join.setChecked(obj.JoinSource);layout.addWidget(self.join)
         hint=QtWidgets.QLabel("Click Add selection, then a free edge to select its closed boundary. G1 needs an adjacent support face for every edge. Enable Join to close a surface in two steps.")
         hint.setWordWrap(True);layout.addWidget(hint)
-        self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
+        self.status=StatusLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.mode.currentIndexChanged.connect(self.refresh);self.join.toggled.connect(self.refresh)
         self.sync();self.refresh()
         try:Gui.Selection.addObserver(self);self.observing=True
@@ -96,7 +97,7 @@ class PatchPanel:
     def refresh(self,*_):
         self.overlay.selected(self.refs)
         if self.mode.currentIndex()>=2:
-            self.valid=False;self.status.setText("Legacy G2 is temporarily disabled. Choose G0/G1 to edit, or Cancel to preserve the saved setting.");return
+            self.valid=False;self.status.setText("Legacy G2 is temporarily disabled. Choose G0/G1 to edit, or Cancel to preserve the saved setting.",error=True);return
         grouped=[]
         for obj,name in self.refs:
             existing=next((r for r in grouped if r[0]==obj),None)
@@ -109,7 +110,7 @@ class PatchPanel:
         if self.valid:
             category="Solid" if self.obj.Shape.Solids else "Joined shell" if self.join.isChecked() else "Patch face"
             self.status.setText(category+" ready — "+str(len(self.obj.Shape.Faces))+" face(s).")
-        else:self.status.setText(self.obj.StatusMessage or "Select a closed boundary.")
+        else:self.status.setText(self.obj.StatusMessage or "Select a closed boundary.",error=True)
 
     def cleanup(self):
         self.inputs.cancel();self.overlay.close()
@@ -156,9 +157,12 @@ class PatchCommand:
     def Activated(self):
         doc=App.ActiveDocument
         if not doc or Gui.Control.activeDialog():return
+        initial=selected_entries(doc)
         doc.openTransaction("Create Surface Patch")
         try:
             obj=create_patch(doc);PatchViewProvider(obj.ViewObject)
-            Gui.Control.showDialog(PatchPanel(obj))
+            panel=PatchPanel(obj)
+            panel.inputs.prefill("boundary",initial)
+            Gui.Control.showDialog(panel)
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith Surface Patch: "+str(exc)+"\n")

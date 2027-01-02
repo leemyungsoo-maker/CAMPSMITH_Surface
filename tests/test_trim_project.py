@@ -2,7 +2,9 @@
 import math,os,tempfile,unittest
 import FreeCAD as A,Part,Sketcher,PartDesign
 from campsmith_surface.trim_project import (V,trim_regions,project_runs,create_projection,create_trim,
-                                         _nearest_index,_direction,_placement)
+                                         _nearest_index,_direction,_placement,_sweep_walls,
+                                         _split_intersection_runs,_on_cut_face,_projected_trim_walls,
+                                         ON_TOL)
 from campsmith_surface.end_conditions import distance
 
 class TrimProjectTests(unittest.TestCase):
@@ -96,6 +98,52 @@ class TrimProjectTests(unittest.TestCase):
             self.assertEqual(len(parts),2)
             self.assertLess(abs(sum(p.Area for p in parts)-f.Shape.Area),f.Shape.Area*1e-5)
             for p in parts:p.check(True)
+
+    def test_directional_projection_recovers_tolerant_stitched_boundary(self):
+        # A deterministic sewn seam: the underlying planar domains have a
+        # 0.001 mm gap even though the kernel now shares the boundary edge.
+        a=Part.makePlane(10,10)
+        b=Part.makePlane(10,10,V(10.001,0,0))
+        for face in (a,b):face.limitTolerance(.01)
+        target=self.feat("Sewn",Part.makeShell([a,b]))
+        self.assertTrue(target.Shape.isValid())
+        self.assertEqual(len(target.Shape.Edges),7)
+        sketch=self.doc.addObject("Sketcher::SketchObject","Sketch")
+        sketch.addGeometry(Part.LineSegment(V(-1,5,0),V(21,5,0)),False)
+        sketch.Placement.Base=V(0,0,5);self.doc.recompute()
+        faces=target.Shape.Faces
+        walls=_sweep_walls(sketch.Shape.Edges,faces,V(0,0,-1),False)
+        recovered=_split_intersection_runs(faces,walls)
+        self.assertEqual(len(recovered),1)
+        self.assertEqual(len(recovered[0].Edges),2)
+        self.assertTrue(recovered[0].isValid())
+        self.assertAlmostEqual(recovered[0].Length,20,places=3)
+        # Do not accept a merely nearby point off the underlying surface.
+        self.assertFalse(_on_cut_face(V(5,5,.002),faces[0],.01))
+        self.assertFalse(_on_cut_face(V(-.5,5,0),faces[0],.01))
+        p=create_projection(self.doc,[(sketch,[])],[(target,[])])
+        self.doc.recompute()
+        self.assertEqual(p.StatusMessage,"OK")
+        self.assertEqual(len(p.Shape.Wires),1)
+        self.assertEqual(len(p.Shape.Edges),2)
+        self.assertTrue(p.Shape.isValid())
+        for e in p.Shape.Edges:
+            self.assertLess(max(abs(q.z) for q in e.discretize(101)),ON_TOL)
+            self.assertLess(max(abs(q.y-5) for q in e.discretize(101)),ON_TOL)
+        regions=trim_regions(target.Shape,"Curves on surface",[(p,[])],extend=False,source_obj=target)
+        self.assert_regions(regions,[100,100])
+        # All edges explicitly selected are equivalent to the whole feature.
+        self.assert_regions(trim_regions(target.Shape,"Curves on surface",[(p,["Edge1","Edge2"])],
+                           extend=False,source_obj=target),[100,100])
+        self.assertFalse(_projected_trim_walls(target.Shape,[(p,["Edge1"])],target))
+        other=self.feat("Other",target.Shape.copy())
+        self.assertFalse(_projected_trim_walls(other.Shape,[(p,[])],other))
+        p.UseKeepPoint=True;p.KeepPoint=V(1,5,0);self.doc.recompute()
+        self.assertFalse(_projected_trim_walls(target.Shape,[(p,[])],target))
+        p.UseKeepPoint=False;p.Direction="Z";p.Flip=False;self.doc.recompute()
+        self.assertTrue(p.Shape.isNull())
+        self.assertIn("miss",p.StatusMessage.lower())
+        p.Flip=True;self.doc.recompute();self.assertEqual(p.StatusMessage,"OK")
 
     def test_sketch_normal_direction_reference_and_flip(self):
         f=self.feat("Plate",Part.makePlane(10,10))

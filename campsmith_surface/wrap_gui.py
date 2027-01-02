@@ -4,7 +4,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from .gui import QtWidgets
 from .trim_project_gui import BasePanel,_group,_is_curve,_is_surface,_refs_text,_button
-from .input_selection import recompute_preview
+from .input_selection import selected_entries,recompute_preview
 from .wrap import create_wrap,target_face,Developable
 from .loft import normalize_refs
 from . import icon_path,SURFACE_LINE_COLOR
@@ -77,7 +77,7 @@ class WrapPanel(BasePanel):
             u,v=dev.s.parameter(point)
             if (dev.s.value(u,v)-point).Length>0.01:continue
             self.anchor=dev.anchor((u,v));self.refresh();return True
-        self.status.setText("Click an actual point on the selected target face.")
+        self.status.setText("Click an actual point on the selected target face.",error=True)
         return False
 
     def clear_anchor(self):
@@ -100,7 +100,7 @@ class WrapPanel(BasePanel):
         if self.anchor is not None:self.obj.AnchorU,self.obj.AnchorV=self.anchor
         recompute_preview(self,bool(self.curves and self.target),"Select planar curves and one target face.")
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
-        self.status.setText("Wrap ready — maximum edge length error {:.6f} mm.".format(self.obj.LengthError.Value) if self.valid else self.obj.StatusMessage)
+        self.status.setText("Wrap ready — maximum edge length error {:.6f} mm.".format(self.obj.LengthError.Value) if self.valid else self.obj.StatusMessage,error=not self.valid)
         self.obj.ViewObject.Visibility=self.valid
 
 
@@ -126,8 +126,12 @@ class WrapCommand:
     def Activated(self):
         doc=App.ActiveDocument
         if not doc or Gui.Control.activeDialog():return
+        initial=selected_entries(doc)
         doc.openTransaction("Create Wrap Curve")
         try:
-            obj=create_wrap(doc);WrapView(obj.ViewObject);Gui.Control.showDialog(WrapPanel(obj))
+            obj=create_wrap(doc);WrapView(obj.ViewObject);panel=WrapPanel(obj)
+            panel.inputs.prefill("curves",[e for e in initial if _is_curve(e[0],e[1])])
+            panel.inputs.prefill("target",[e for e in initial if _is_surface(e[0],e[1])])
+            Gui.Control.showDialog(panel)
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith Wrap Curve: "+str(exc)+"\n")

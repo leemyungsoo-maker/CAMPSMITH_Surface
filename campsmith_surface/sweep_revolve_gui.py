@@ -2,12 +2,13 @@
 """Distinct CAMPSMITH task panels for Sweep and Revolve."""
 import FreeCAD as App
 import FreeCADGui as Gui
+from .task_status import StatusLabel
 from .gui import QtWidgets, selected_profiles, subobject_ref, chain_preference
 from .loft import normalize_refs, profile_edge_names, connected_edge_names
 from .sweep_revolve import (ORIENTATIONS,TRANSITIONS,GUIDE_MODES,AXES,create_sweep,create_revolve,axis_from_ref,sweep_sections)
 from . import SURFACE_COLOR,SURFACE_LINE_COLOR,icon_path
 from .selection_preview import ChainOverlay, flatten_refs
-from .input_selection import InputSelection,recompute_preview
+from .input_selection import selected_entries,InputSelection,recompute_preview
 
 
 class SurfaceMotionPanel:
@@ -55,7 +56,7 @@ class SurfaceMotionPanel:
             self.angle.setToolTip("When symmetric, this is the angle on each side.")
         hint=QtWidgets.QLabel("Select open or closed profile(s), one connected path, and optional guide. For an open path, one profile must be at its start. A single profile on a closed path defines its start automatically." if kind=="Sweep" else "Rotate the profile about a standard axis, line edge, or datum axis. Creates surfaces, not caps.")
         hint.setWordWrap(True);layout.addWidget(hint)
-        self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
+        self.status=StatusLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.chain.toggled.connect(self.clear_hover)
         self.sync();self.refresh()
         try:Gui.Selection.addObserver(self);self.observing=True
@@ -140,7 +141,7 @@ class SurfaceMotionPanel:
         if self.valid:
             prefix="{} profile(s) — ".format(len(sweep_sections(self.refs["Profile"]))) if self.kind=="Sweep" else ""
             self.status.setText("Preview ready — "+prefix+str(len(self.obj.Shape.Faces))+" face(s).")
-        else:self.status.setText(self.obj.StatusMessage)
+        else:self.status.setText(self.obj.StatusMessage,error=True)
 
     def setPreselection(self,docname,objname,subname,*_):
         if self.inputs.role in self.refs:
@@ -194,9 +195,12 @@ class MotionCommand:
     def Activated(self):
         doc=App.ActiveDocument
         if not doc or Gui.Control.activeDialog():return
+        initial=selected_entries(doc)
         doc.openTransaction("Create Surface "+self.kind)
         try:
             obj=create_sweep(doc) if self.kind=="Sweep" else create_revolve(doc)
-            MotionViewProvider(obj.ViewObject,self.kind);Gui.Control.showDialog(SurfaceMotionPanel(obj,self.kind))
+            MotionViewProvider(obj.ViewObject,self.kind);panel=SurfaceMotionPanel(obj,self.kind)
+            panel.inputs.prefill("Profile",initial)
+            Gui.Control.showDialog(panel)
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith "+self.kind+": "+str(exc)+"\n")

@@ -307,16 +307,16 @@ p=UnstitchPanel(doc)
 assert not p.valid and not p.picking
 p.pick_button.click();assert p.picking and p.pick_button.text()=="Selecting..."
 p.addSelection(doc.Name,source.Name,"Face1",V())
-assert p.valid and not p.picking and p.mode.currentText()=="By Region"
+assert p.valid and not p.picking and p.mode.currentText()=="Selected Faces" and p.selected_faces==["Face1"]
 assert p.parts_list.count()==2 and not p.outputs
 assert p.accept() and len(p.outputs)==2
 assert all(o.Source==source and o.StatusMessage=="OK" for o in p.outputs)
 box_source=feat("SolidToUnstitch",Part.makeBox(3,4,5))
 doc.openTransaction("Unstitch faces smoke")
 p=UnstitchPanel(doc,box_source)
-assert p.valid and p.mode.currentText()=="By Face" and p.parts_list.count()==6
+assert not p.valid and p.mode.currentText()=="Selected Faces" and p.parts_list.count()==0
 p.mode.setCurrentText("By Region");assert not p.valid
-p.mode.setCurrentText("By Face");assert p.valid
+p.mode.setCurrentText("By Face");assert p.valid and p.parts_list.count()==6
 p.reject()
 print("Unstitch UI smoke passed")
 

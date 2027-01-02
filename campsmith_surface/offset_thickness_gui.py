@@ -2,6 +2,7 @@
 """Manual-preview editors for independent Offset Surface and Thickness."""
 import FreeCAD as App
 import FreeCADGui as Gui
+from .task_status import StatusLabel
 from .gui import QtWidgets,subobject_ref
 from .offset_thickness import JOINS,DIRECTIONS,create_wall
 from . import icon_path,SURFACE_COLOR,SURFACE_LINE_COLOR
@@ -47,7 +48,7 @@ class WallPanel:
         self.refine=QtWidgets.QCheckBox("Refine result");self.refine.setChecked(obj.Refine);grid.addRow(self.refine)
         self.hide=QtWidgets.QCheckBox("Hide source on OK");self.hide.setChecked(True);layout.addWidget(self.hide)
         self.preview=QtWidgets.QPushButton("Update preview");self.preview.clicked.connect(self.refresh);layout.addWidget(self.preview)
-        self.status=QtWidgets.QLabel("Set the parameters, then update the preview.");self.status.setWordWrap(True);layout.addWidget(self.status)
+        self.status=StatusLabel("Set the parameters, then update the preview.");self.status.setWordWrap(True);layout.addWidget(self.status)
         for w in (self.amount,self.tolerance):w.valueChanged.connect(self.changed)
         self.corners.currentIndexChanged.connect(self.changed);self.refine.toggled.connect(self.changed)
         self.sync()
@@ -73,7 +74,7 @@ class WallPanel:
             ref=selected_source(self.doc,self.obj)
             if not ref:raise ValueError("Select one object or its faces.")
             self.ref=ref;self.sync();self.changed()
-        except Exception as ex:self.status.setText(str(ex))
+        except Exception as ex:self.status.setText(str(ex),error=True)
 
     def clear(self):
         self.ref=None;self.sync();self.changed()
@@ -107,7 +108,7 @@ class WallPanel:
             status="Preview ready — "+self.obj.Method+"\nDetailed geometry check passed.\nBRep tolerance: {:.6g} mm".format(t)
             if t>self.obj.Tolerance.Value*(1+1e-8):status+=" (above requested tolerance)"
             self.status.setText(status)
-        else:self.status.setText(self.obj.StatusMessage or "No valid result.")
+        else:self.status.setText(self.obj.StatusMessage or "No valid result.",error=True)
 
     def getStandardButtons(self):
         b=QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel;return int(getattr(b,"value",b))

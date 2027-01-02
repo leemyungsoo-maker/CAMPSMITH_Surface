@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import FreeCAD as App
 import FreeCADGui as Gui
 
+from .task_status import StatusLabel
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .gui import QtCore, QtWidgets
 from .geometry_check import check_source, create_checked_copy
@@ -41,7 +42,7 @@ class CheckSourcePanel:
     """Source selection, repeatable inspection and explicit copy action."""
     def __init__(self,doc,command):
         self.doc,self.command=doc,command
-        self.source=None;self.report=None;self.finished=False;self.observing=False;self.busy=False
+        self.source=None;self.report=None;self.failed=False;self.finished=False;self.observing=False;self.busy=False
         self.form=QtWidgets.QWidget();self.form.setWindowTitle("Geometry Check & Copy")
         layout=QtWidgets.QVBoxLayout(self.form)
         source_box=QtWidgets.QGroupBox("Source");source_layout=QtWidgets.QVBoxLayout(source_box)
@@ -57,7 +58,7 @@ class CheckSourcePanel:
         row=QtWidgets.QHBoxLayout()
         self.check_button=QtWidgets.QPushButton("Check");self.copy_button=QtWidgets.QPushButton("Copy")
         row.addWidget(self.check_button);row.addWidget(self.copy_button);layout.addLayout(row)
-        self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
+        self.status=StatusLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.inputs=InputSelection(self)
         self.inputs.bind("source",self.button,self.register,"Select one solid or surface object.",multi=False)
         self.clear_button.clicked.connect(self.clear)
@@ -73,28 +74,31 @@ class CheckSourcePanel:
         self.set_source(sources[0]);return True
 
     def set_source(self,source):
-        self.source=source;self.report=None
+        self.source=source;self.report=None;self.failed=False
         self.label.setText(source.Label)
         self.result.clear()
         self.check()
 
     def clear(self):
         self.inputs.cancel()
-        self.source=None;self.report=None
+        self.source=None;self.report=None;self.failed=False
         self.label.setText("None");self.result.clear();self.refresh()
 
     def refresh(self):
         self.check_button.setEnabled(self.source is not None and not self.busy)
         self.copy_button.setEnabled(bool(self.report and self.report.can_copy and not self.busy))
         self.clear_button.setEnabled(self.source is not None and not self.busy)
-        self.status.setText("Select one solid or surface object." if self.source is None else
-                            "Check again or click Copy to create an independent object." if self.report else
-                            "Click Check to inspect the source.")
+        if self.failed:
+            self.status.setText("Check or copy failed — see Geometry check above.",error=True)
+        else:
+            self.status.setText("Select one solid or surface object." if self.source is None else
+                                "Check again or click Copy to create an independent object." if self.report else
+                                "Click Check to inspect the source.",error=self.source is None)
 
     def _start(self,status):
         if self.busy or self.finished or self.source is None:return False
         self.inputs.cancel()
-        self.busy=True
+        self.busy=True;self.failed=False
         for button in (self.button,self.clear_button,self.check_button,self.copy_button):button.setEnabled(False)
         self.status.setText(status)
         return True
@@ -103,7 +107,7 @@ class CheckSourcePanel:
         self.busy=False;self.button.setEnabled(True);self.refresh()
 
     def _failure(self,exc):
-        self.report=None;self.result.setPlainText(str(exc))
+        self.report=None;self.failed=True;self.result.setPlainText(str(exc))
         App.Console.PrintError("Geometry Check & Copy: "+str(exc)+"\n")
 
     def check(self,*_):

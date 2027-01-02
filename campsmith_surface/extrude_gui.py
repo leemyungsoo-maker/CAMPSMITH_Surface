@@ -2,13 +2,14 @@
 """Task panel for normal and directional surface extrusion."""
 import FreeCAD as App
 import FreeCADGui as Gui
+from .task_status import StatusLabel
 from .gui import QtWidgets, selected_profiles, subobject_ref, chain_preference
-from .loft import normalize_refs, _world_shape, profile_wire
+from .loft import normalize_refs, profile_wire
 from .extrude import create_extrude, planar_profile_edge_names, DIRECTIONS, _axis
 from .patch import boundary_chain, free_edge_indices
-from .trim_project import _direction, _planar
+from .trim_project import _direction
 from .selection_preview import ChainOverlay,flatten_refs
-from .input_selection import InputSelection,recompute_preview
+from .input_selection import selected_entries,InputSelection,recompute_preview
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 
 
@@ -53,9 +54,9 @@ class ExtrudePanel:
         self.radius.setDecimals(3);self.radius.setSuffix(" mm");self.radius.setValue(obj.FilletRadius.Value or 1.)
         grid.addRow("Radius",self.radius)
         layout.addLayout(grid)
-        hint=QtWidgets.QLabel("Select a face for boundary walls (no caps). Planar curve profiles support Normal, taper and start fillet. For 3D curves or curved faces choose X/Y/Z or Selected.")
+        hint=QtWidgets.QLabel("Faces: boundary walls without caps; Normal uses the face center normal. Planar curves support taper and start fillet. For nonplanar curves choose X/Y/Z or Selected.")
         hint.setWordWrap(True);layout.addWidget(hint)
-        self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
+        self.status=StatusLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         for control in (self.length,self.taper,self.radius):control.valueChanged.connect(self.refresh)
         for control in (self.reverse,self.fillet):control.toggled.connect(self.refresh)
         self.direction.currentTextChanged.connect(self.direction_changed)
@@ -144,7 +145,7 @@ class ExtrudePanel:
         if faces:
             faces=list(dict.fromkeys((o,ns[0]) for o,ns in faces))
             if len(faces)!=1 or any(ns for _,ns in raw):
-                self.status.setText("Select one face or a connected curve/edge profile.");return False
+                self.status.setText("Select one face or a connected curve/edge profile.",error=True);return False
             obj,name=faces[0];refs=[(obj,[name])]
             if refs==self.refs:return False
             self.refs=refs;self.seed_refs=[(obj,[name])];self.sync();self.refresh();return True
@@ -200,11 +201,7 @@ class ExtrudePanel:
         if ready and normal and len(self.refs)==1:
             source,names=self.refs[0]
             try:
-                if self.face_profile():
-                    face=_world_shape(source,names[0] if names else "Face1")
-                    if _planar(face) is None:
-                        ready=False;message="A curved face has no single normal. Choose X, Y, Z or Selected direction."
-                else:
+                if not self.face_profile():
                     try:wire=profile_wire(source,names)
                     except ValueError:wire=None # let the solver report profile topology errors
                     if wire is not None:
@@ -216,7 +213,7 @@ class ExtrudePanel:
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         self.status.setText(("Preview ready — "+str(len(self.obj.Shape.Faces))+" face(s).\n"+
                              self.obj.GeometryMethod+"\n"+self.obj.StartContinuity)
-                            if self.valid else self.obj.StatusMessage or "Select a connected profile.")
+                            if self.valid else self.obj.StatusMessage or "Select a connected profile.",error=not self.valid)
 
     def cleanup(self):
         self.inputs.cancel();self.overlay.close()
@@ -259,10 +256,12 @@ class ExtrudeCommand:
     def Activated(self):
         doc=App.ActiveDocument
         if not doc or Gui.Control.activeDialog():return
+        initial=selected_entries(doc)
         doc.openTransaction("Create Surface Extrude")
         try:
             obj=create_extrude(doc)
             ExtrudeViewProvider(obj.ViewObject);panel=ExtrudePanel(obj)
+            panel.inputs.prefill("profile",initial)
             Gui.Control.showDialog(panel)
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith Surface Extrude: "+str(exc)+"\n")

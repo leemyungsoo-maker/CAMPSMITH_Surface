@@ -355,6 +355,66 @@ def _normal_edges(edges,faces):
     return wires
 
 
+# The strict curve/surface tolerance is unchanged. At a sewn boundary,
+# OCCT can retain distinct 3D and parametric edge locations. Only a cut
+# edge proven by boolean history may use its existing local BRep tolerance
+# for the bounded-domain check, and only while lying on the actual surface.
+MAX_BOUNDARY_TOL=0.1  # same upper bound as Stitch's working tolerance
+
+
+def _on_cut_face(p,face,edge_tol):
+    surface=face.Surface
+    try:
+        u,v=surface.parameter(p)
+        if (surface.value(u,v)-p).Length>ON_TOL:return False
+    except Exception:return False
+    if distance(p,face)<=ON_TOL:return True
+    if edge_tol<=ON_TOL:return False
+    return any(distance(p,e)<=min(edge_tol,e.getTolerance(1),MAX_BOUNDARY_TOL)
+               for e in face.Edges)
+
+
+def _split_intersection_runs(faces,walls):
+    """Recover actual section edges shared by bounded face/knife fragments.
+
+    Use the same General Fuse operation as Trim. Do not infer a cut from
+    proximity alone: the edge must occur in the history of BOTH operands.
+    Its underlying face and the one/both-sided wall must still meet the
+    original geometric tolerance. The narrow boundary exception handles
+    sewn BRep edges whose 3D curves differ from their true surface bounds.
+    """
+    result,history=faces[0].generalFuse(list(faces[1:])+list(walls),TOL)
+    groups=[]
+    for original,images in zip(list(faces)+list(walls),history):
+        fragments=[f for piece in images for f in piece.Faces]
+        groups.append(fragments or [f for f in result.Faces if f.isSame(original)])
+    wall_edges=[e for group in groups[len(faces):] for f in group for e in f.Edges]
+    swept=_compound(walls)
+    candidates=[]
+    for face,group in zip(faces,groups[:len(faces)]):
+        for fragment in group:
+            for edge in fragment.Edges:
+                if edge.Length<=TOL or not any(edge.isSame(e) for e in wall_edges):continue
+                row=next((r for r in candidates if r[0].isSame(edge)),None)
+                if row is None:candidates.append((edge,[face]))
+                elif not any(face.isSame(f) for f in row[1]):row[1].append(face)
+    if not candidates:return []
+    for edge,owners in candidates:
+        tol=edge.getTolerance(1)
+        if not edge.isValid() or any(distance(p,swept)>ON_TOL or
+                     not any(_on_cut_face(p,f,tol) for f in owners)
+                     for p in edge.discretize(101)):
+            raise ValueError("Recovered section failed the face/direction tolerance check.")
+    return _wires([edge for edge,_ in candidates])
+
+
+def _covers_reference(runs,reference):
+    if not reference:return True
+    combined=_compound(runs)
+    return all(distance(p,combined)<=max(ON_TOL*3,min(MAX_BOUNDARY_TOL,e.getTolerance(1))*3)
+               for e in reference for p in e.discretize(41))
+
+
 def _directional_chain(edges,faces,d,both):
     """Project one connected input chain, retaining all of its valid runs."""
     walls=_sweep_walls(edges,faces,d,both)
@@ -366,7 +426,7 @@ def _directional_chain(edges,faces,d,both):
         reference=target.section(swept,False).Edges
         runs=_wires(reference)
         if runs and all(distance(p,target)<=ON_TOL and distance(p,swept)<=ON_TOL
-                        for w in runs for e in w.Edges for p in e.discretize(65)):
+                        for w in runs for e in w.Edges for p in e.discretize(101)):
             reference_runs=runs
             # A boolean section can approximate a smooth spline by thousands
             # of degree-1/C0 spans. It may be within tolerance but is poor
@@ -403,21 +463,23 @@ def _directional_chain(edges,faces,d,both):
         if any(distance(p,target)>ON_TOL or distance(p,swept)>ON_TOL
                for w in runs for e in w.Edges for p in e.discretize(101)):
             raise ValueError("Projected curve failed the face/direction tolerance check.")
-        if reference:
-            combined=_compound(runs)
-            for e in reference:
-                tolerance=max(ON_TOL*3,e.getTolerance(1)*3)
-                if any(distance(p,combined)>tolerance for p in e.discretize(41)):
-                    raise ValueError("Projection retry did not recover every section run.")
+        if not _covers_reference(runs,reference):
+            raise ValueError("Projection retry did not recover every section run.")
         return runs
-    except ValueError:
-        # Retain a geometrically verified section only if the smooth retry
-        # cannot cover all runs. Trim will still validate the split.
+    except ValueError as error:
+        # Prefer the original strict paths, then try Trim's topology-aware
+        # intersection recovery if there was evidence of an actual hit.
         if reference_runs:return reference_runs
-        raise
+        if reference or accurate:
+            try:
+                recovered=_split_intersection_runs(faces,walls)
+                if recovered and _covers_reference(recovered,reference):return recovered
+            except Exception:
+                pass
+        raise error
 
 
-def project_runs(curves,targets,mode="Along Direction",direction="Automatic",direction_ref=None,both=False,flip=False):
+def project_runs(curves,targets,mode="Along Direction",direction="Automatic",direction_ref=None,both=False,flip=False,cut_walls=None):
     """Project each independent input chain; never silently omit a missed chain.
 
     Automatic uses each sketch's own normal, trying its reverse only after a
@@ -458,7 +520,11 @@ def project_runs(curves,targets,mode="Along Direction",direction="Automatic",dir
                     try:runs=_directional_chain(edges,faces,axis,both)
                     except ProjectionMiss:
                         if not automatic or flip or both:raise
-                        runs=_directional_chain(edges,faces,-axis,False)
+                        axis=-axis
+                        runs=_directional_chain(edges,faces,axis,False)
+                    # A full linked projection can reuse the exact bounded
+                    # cutter in Trim if a sewn seam prevents edge-only splitting.
+                    if cut_walls is not None:cut_walls.extend(_sweep_walls(edges,faces,axis,both))
                 if not runs:raise ValueError("No projected curve.")
                 out.extend(runs)
             except ValueError as exc:
@@ -542,11 +608,75 @@ def _trim_cutters(source,kind,refs,offset,extend,direction,direction_ref):
     return _sweep_walls(edges,source.Faces,d,True,extend)
 
 
-def trim_regions(source,kind,refs=(),offset=0.,extend=True,direction="Automatic",direction_ref=None):
+def _same_recovered_edge(a,b):
+    # distToShape on a tolerant edge can report its displaced topological
+    # vertex instead of the actual curve endpoint, even for an identical
+    # curve. Compare the regenerated parameterized geometry directly.
+    if abs(a.Length-b.Length)>ON_TOL:return False
+    def points(e):
+        lo,hi=e.FirstParameter,e.LastParameter
+        return [e.valueAt(lo+(hi-lo)*i/32) for i in range(33)]
+    x,y=points(a),points(b)
+    return any(all((p-q).Length<=ON_TOL for p,q in zip(x,ys)) for ys in (y,list(reversed(y))))
+
+
+def _projected_trim_walls(source,refs,source_obj):
+    """Narrow retry for a complete linked, directional projection.
+
+    Do not reconstruct a cutter from arbitrary edges, selected sub-runs,
+    Keep Point results, other targets or a different source. Recreate the
+    same bounded one/both-sided sweep on exactly the original target and
+    verify the regenerated runs against the displayed projection.
+    """
+    if len(refs)!=1:return []
+    tool,names=refs[0]
+    if not tool or not isinstance(getattr(tool,"Proxy",None),ProjectedCurve):return []
+    if str(tool.Projection)!="Along Direction" or tool.UseKeepPoint or tool.StatusMessage!="OK":return []
+    if tool.Shape.isNull() or not tool.Shape.isValid():return []
+    selected={n for n in names if n}
+    if selected and selected!={"Edge"+str(i+1) for i in range(len(tool.Shape.Edges))}:return []
+    targets=list(tool.Targets)
+    if len(targets)!=1:return []
+    target,subnames=targets[0]
+    if not target or (target!=source_obj if source_obj is not None else not source.isSame(target.Shape)):return []
+    picked={n for n in subnames if n}
+    if picked and picked!={"Face"+str(i+1) for i in range(len(source.Faces))}:return []
+    original_edges=_curve_edges(refs)
+    # Only retry the specific sewn-boundary problem; preserve the normal
+    # on-surface Trim validation for ordinary curves and other failures.
+    if all(distance(p,source)<=ON_TOL for e in original_edges for p in e.discretize(65)):return []
+    walls=[]
+    runs=project_runs(tool.Curves,tool.Targets,str(tool.Projection),str(tool.Direction),
+                      tool.DirectionReference,tool.BothSides,tool.Flip,cut_walls=walls)
+    rebuilt=[e for w in runs for e in w.Edges]
+    # Insist on identical geometry in both directions, including all runs.
+    if len(rebuilt)!=len(original_edges):return []
+    unmatched=list(rebuilt)
+    for edge in original_edges:
+        match=next((i for i,f in enumerate(unmatched) if _same_recovered_edge(edge,f)),None)
+        if match is None:return []
+        unmatched.pop(match)
+    return walls
+
+
+def trim_regions(source,kind,refs=(),offset=0.,extend=True,direction="Automatic",direction_ref=None,source_obj=None):
     if not source.Faces or source.Solids or not source.isValid():
         raise ValueError("Trim Surface needs a valid surface or shell (not a solid).")
+    try:
+        cutters=_trim_cutters(source,kind,refs,offset,extend,direction,direction_ref)
+        return _trim_with_cutters(source,kind,cutters)
+    except ValueError as error:
+        if kind=="Curves on surface":
+            try:
+                walls=_projected_trim_walls(source,refs,source_obj)
+                if walls:return _trim_with_cutters(source,"Sketch curves",walls)
+            except Exception:
+                pass
+        raise error
+
+
+def _trim_with_cutters(source,kind,cutters):
     originals=list(source.Faces)
-    cutters=_trim_cutters(source,kind,refs,offset,extend,direction,direction_ref)
     if not cutters:raise ValueError("Select a trimming tool.")
     # Pass individual faces so GFA's provenance map unambiguously identifies
     # all target fragments; the cutting tool never becomes result geometry.
@@ -608,7 +738,7 @@ class SurfaceTrim:
         if any(o==obj.Source for o,_ in obj.Tools):raise ValueError("A surface cannot trim itself.")
         try:
             return trim_regions(_world_shape(obj.Source,""),str(obj.ToolType),obj.Tools,obj.Offset.Value,
-                                obj.Extend,str(obj.Direction),obj.DirectionReference)
+                                obj.Extend,str(obj.Direction),obj.DirectionReference,source_obj=obj.Source)
         except Exception as exc:
             # Pre-update projection features may still hold a polygonal
             # C0 section. Do not silently change their EdgeN references.

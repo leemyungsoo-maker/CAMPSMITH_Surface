@@ -357,6 +357,51 @@ def _directional_extrude(wire,axis,length):
     return shape
 
 
+def _face_center_normal(face):
+    """Oriented normal at the closest point to the trimmed face's area centroid.
+
+    The surface support can extend far beyond a trimmed button patch; use
+    the bounded face for the closest-point search, never its UV midpoint.
+    This yields one translation axis, not an offset along a varying normal.
+    """
+    plane=_planar(face)
+    if plane is not None:return plane[1]
+    message="Cannot determine a unique center normal for this face. Choose X, Y, Z or Selected direction."
+    try:
+        center=face.CenterOfMass;surface=face.Surface
+        # OCCT can return just one arbitrary seam point for a rotational
+        # surface whose centroid lies on its axis (e.g. a complete tube).
+        # Such a radial direction is ambiguous even with one closest pair.
+        tol=max(1e-7,min(POSITION_TOL,face.BoundBox.DiagonalLength*1e-8))
+        if isinstance(surface,(Part.Cylinder,Part.Cone,Part.Toroid)):
+            radial=center-surface.Center
+            radial=radial-unit(surface.Axis)*radial.dot(unit(surface.Axis))
+            if radial.Length<=tol:raise ValueError(message)
+        elif isinstance(surface,Part.Sphere):
+            if (center-surface.Center).Length<=tol:raise ValueError(message)
+        _,pairs,supports=Part.Vertex(center).distToShape(face)
+        normals=[]
+        for (_,point),support in zip(pairs,supports):
+            if not face.isInside(point,POSITION_TOL,True):
+                raise ValueError(message)
+            if support[3]=="Face":
+                u,v=support[5]
+            else:
+                u,v=surface.parameter(point)
+            if (face.valueAt(u,v)-point).Length>POSITION_TOL:
+                raise ValueError(message)
+            # normalAt is already aware of reversed face orientation.
+            n=unit(face.normalAt(u,v))
+            if not all(math.isfinite(x) for x in (n.x,n.y,n.z)):
+                raise ValueError(message)
+            normals.append(n)
+        if not normals or any(n.dot(normals[0])<ANGLE_TOL for n in normals[1:]):
+            raise ValueError(message)
+        return normals[0]
+    except Exception as exc:
+        raise ValueError(message) from exc
+
+
 def build_extrude(profiles,length=10.,reverse=False,taper=0.,fillet_radius=0.,direction="Normal",direction_ref=None):
     """Return (open shape, geometry method, start-continuity information)."""
     if len(profiles)!=1:raise ValueError("Select one face, sketch or connected curve/edge profile.")
@@ -381,11 +426,7 @@ def build_extrude(profiles,length=10.,reverse=False,taper=0.,fillet_radius=0.,di
             raise ValueError("Select a valid surface face.")
         if abs(taper)>1e-10 or radius:
             raise ValueError("Face boundary extrusion requires zero taper and no start fillet. Select curve/edge profiles for taper.")
-        if direction=="Normal":
-            plane=_planar(picked_face)
-            if plane is None:
-                raise ValueError("A curved face has no single normal. Choose X, Y, Z or Selected direction.")
-            axis=plane[1]
+        if direction=="Normal":axis=_face_center_normal(picked_face)
         else:axis=_direction(direction,direction_ref,profiles)
         if reverse:axis=-axis
         # True face boundaries only (also inner/hole loops). Suppress
@@ -401,7 +442,8 @@ def build_extrude(profiles,length=10.,reverse=False,taper=0.,fillet_radius=0.,di
         if not shape.isValid():raise ValueError("Face boundary extrusion produced invalid geometry.")
         try:shape.check(True)
         except Exception as exc:raise ValueError("Extruded face boundaries intersect or are invalid.") from exc
-        return shape,"Face boundary extrusion ("+direction+")","Open walls; no cap. G1 to source is not enforced."
+        method="Face boundary extrusion ("+("center normal" if direction=="Normal" and _planar(picked_face) is None else direction)+")"
+        return shape,method,"Open walls; no cap. G1 to source is not enforced."
     if direction!="Normal":
         if abs(taper)>1e-10 or radius:
             raise ValueError("Directional extrusion requires zero taper and no start fillet.")
@@ -512,7 +554,7 @@ class SurfaceExtrude:
 
     def _direction_properties(self,obj):
         if "Direction" not in obj.PropertiesList:
-            obj.addProperty("App::PropertyEnumeration","Direction","Extrude","Normal to planar profile, world axis or selected direction.")
+            obj.addProperty("App::PropertyEnumeration","Direction","Extrude","Normal to planar profile or face center, world axis or selected direction.")
             obj.Direction=list(DIRECTIONS);obj.Direction="Normal"
         if "DirectionReference" not in obj.PropertiesList:
             obj.addProperty("App::PropertyLinkSubGlobal","DirectionReference","Extrude","Straight edge, axis, planar face or datum plane.")

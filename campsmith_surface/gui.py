@@ -9,6 +9,7 @@ except ImportError:
         from PySide6 import QtCore, QtWidgets
     except ImportError:
         from PySide2 import QtCore, QtWidgets
+from .task_status import StatusLabel
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .loft import create_loft, profile_wire, normalize_refs, SurfaceLoft, profile_edge_names, get_profile_refs, set_profile_refs
 from .segments import SPAN_MODES
@@ -231,7 +232,6 @@ class LoftPanel:
         guide_hint=QtWidgets.QLabel("Two open profiles + two rails. Use the corresponding Rail button. Smooth / Free ends only.")
         guide_hint.setWordWrap(True)
         rail_layout.addWidget(guide_hint)
-        layout.addWidget(rail_group)
         self.ruled = QtWidgets.QCheckBox("Ruled surface")
         self.ruled.setChecked(obj.Ruled)
         self.closed = QtWidgets.QCheckBox("Closed loft (last to first)")
@@ -264,6 +264,7 @@ class LoftPanel:
         layout.addLayout(degree)
         self.start_controls=EndControls(self,"Start",layout)
         self.end_controls=EndControls(self,"End",layout)
+        layout.addWidget(rail_group)
         check_row=QtWidgets.QHBoxLayout()
         self.thickness=QtWidgets.QDoubleSpinBox()
         self.thickness.setDecimals(3);self.thickness.setRange(-1000.,1000.)
@@ -273,10 +274,10 @@ class LoftPanel:
         self.thickness_button.clicked.connect(self.check_thickness)
         check_row.addWidget(self.thickness);check_row.addWidget(self.thickness_button)
         layout.addLayout(check_row)
-        self.status = QtWidgets.QLabel()
+        self.status = StatusLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        hint = QtWidgets.QLabel("Use Add selection for profiles. Chain ON expands a connected profile; turn it OFF for individual edges on the same surface. Ctrl-click to continue.")
+        hint = QtWidgets.QLabel("Preselected curves become profiles. Use Add selection for more profiles. Chain ON expands a connected profile; turn it OFF for individual edges on the same surface. Ctrl-click to continue.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
         for checkbox in (self.ruled, self.closed):
@@ -365,7 +366,7 @@ class LoftPanel:
             if any(ref in flatten_refs(self.refs) for ref in flatten_refs(refs)):
                 raise ValueError("Do not use a section edge as a rail.")
         except Exception as exc:
-            self.status.setText(str(exc));return False
+            self.status.setText(str(exc),error=True);return False
         if normalize_refs(refs)==normalize_refs(self.rails[index]):return False
         self.rails[index]=[(o,list(n)) for o,n in refs]
         self.sync_rails();self.refresh();return True
@@ -514,7 +515,7 @@ class LoftPanel:
         if self.valid:
             self.status.setText("Preview ready — {} face(s).\n{}".format(len(self.obj.Shape.Faces),self.obj.GeometryMethod))
         else:
-            self.status.setText(self.obj.StatusMessage or "Select at least two profiles.")
+            self.status.setText(self.obj.StatusMessage or "Select at least two profiles.",error=True)
 
     def check_thickness(self):
         if not self.valid:return
@@ -523,11 +524,11 @@ class LoftPanel:
         try:
             _,warnings=check_thickness(self.obj.Shape,self.thickness.value())
             if warnings:
-                self.status.setText("Thickness created a valid solid, but detailed geometry check reports errors (see Report View).")
+                self.status.setText("Thickness created a valid solid, but detailed geometry check reports errors (see Report View).",error=True)
                 App.Console.PrintWarning("Campsmith Surface Thickness: "+warnings+"\n")
             else:self.status.setText("Thickness passed — valid hollow solid and detailed geometry check.")
         except Exception as exc:
-            self.status.setText("Thickness check failed: "+str(exc))
+            self.status.setText("Thickness check failed: "+str(exc),error=True)
 
     def accept(self):
         if self.finished:
@@ -593,11 +594,14 @@ class LoftCommand:
         doc = App.ActiveDocument
         if not doc or Gui.Control.activeDialog():
             return
+        initial=selected_entries(doc)
         doc.openTransaction("Create Surface Loft")
         try:
             obj = create_loft(doc)
             LoftViewProvider(obj.ViewObject)
-            Gui.Control.showDialog(LoftPanel(obj, is_new=True))
+            panel=LoftPanel(obj, is_new=True)
+            panel.inputs.prefill("profiles",initial)
+            Gui.Control.showDialog(panel)
         except Exception as exc:
             doc.abortTransaction()
             App.Console.PrintError("Campsmith Surface: {}\n".format(exc))

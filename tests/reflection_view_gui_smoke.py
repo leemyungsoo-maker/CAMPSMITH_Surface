@@ -37,7 +37,18 @@ try:
         assert p is not None
         return tuple(p.getPoint())
     first=pick()
+    def assert_face_binding():
+        assert c.effects.effect.getChild(1).value.getValue()==coin.SoMaterialBinding.PER_FACE
+        palette=c.effects.material.rgb
+        for parent in c.effects.parents.values():
+            for i in range(parent.getNumChildren()):
+                face=parent.getChild(i)
+                if _type(face)=="SoBrepFaceSet":
+                    assert palette.getNum()>=face.coordIndex.getNum()//4
+        assert tuple(palette[0])==(1.,1.,1.)
+        assert tuple(palette[palette.getNum()-1])==(1.,1.,1.)
     assert c.set_mode("Reflection View")==len(parents)
+    assert_face_binding()
     assert sphere.ViewObject.Deviation <= FINE_DEVIATION+1e-6
     assert sphere.ViewObject.AngularDeflection.Value <= FINE_ANGLE+1e-6
     indices1=sum(p.getChild(i).coordIndex.getNum() for p in parents for i in range(p.getNumChildren()) if _type(p.getChild(i))=="SoBrepFaceSet")
@@ -48,6 +59,7 @@ try:
     assert pick()==first
     assert c._tick()==len(parents)
     assert c.set_mode("Zebra View")==len(parents)
+    assert_face_binding()
     for p in parents:assert p.getNumChildren()==original[_key(p)]+1
     assert pick()==first
     Gui.Selection.clearSelection();Gui.Selection.addSelection(sphere,"Face1")
@@ -62,8 +74,20 @@ try:
     assert c._tick()==len(parents)
     # Recompute, add, hide, remove while the mode is live.
     sphere.Shape=Part.makeSphere(12);doc.recompute();assert c._tick()>=1
-    new=doc.addObject("Part::Feature","NewSolid");new.Shape=Part.makeBox(10,10,10);doc.recompute()
+    new=doc.addObject("Part::Feature","NewSolid");new.Shape=Part.makeTorus(25,5);doc.recompute()
+    # Multiple topological faces/objects share the palette, which must grow
+    # to match an enlarged tessellation. No original material properties are changed.
     assert c._tick()>=2
+    assert_face_binding()
+    Gui.Selection.clearSelection()
+    Gui.Selection.setPreselection(new,"Face1",25,0,5,1)
+    assert Gui.Selection.getPreselection().Object==new
+    assert_face_binding()
+    Gui.Selection.clearPreselection()
+    Gui.Selection.addSelection(new,"Face1")
+    assert Gui.Selection.getSelectionEx()[0].SubElementNames==("Face1",)
+    assert_face_binding()
+    Gui.Selection.clearSelection()
     doc.removeObject(new.Name);doc.recompute();assert c._tick()>=1
     DisplayModeCommand("Standard View").Activated()
     assert c.mode=="Standard View" and c.effects is None

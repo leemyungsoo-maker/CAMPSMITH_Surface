@@ -3,6 +3,7 @@
 import FreeCAD as App
 import FreeCADGui as Gui
 import Part
+from .task_status import StatusLabel
 from .gui import QtWidgets,QtCore,subobject_ref
 from .loft import connected_edge_names,normalize_refs
 from .edit import is_datum_plane
@@ -86,7 +87,7 @@ class BasePanel:
         self.form=QtWidgets.QWidget();self.form.setWindowTitle(title)
         self.layout=QtWidgets.QVBoxLayout(self.form)
         self.overlay=ChainOverlay()
-        self.status=QtWidgets.QLabel();self.status.setWordWrap(True)
+        self.status=StatusLabel();self.status.setWordWrap(True)
         self.valid=False
         self.inputs=InputSelection(self,lambda _:self.removePreselection())
     def observe(self):
@@ -226,7 +227,7 @@ class TrimPanel(BasePanel):
                     try:
                         if _nearest_index(self.parts,p)==i:point=p;break
                     except Exception:pass
-            if point is None:self.status.setText("Click inside this region in the 3D view.");self.sync_regions();return
+            if point is None:self.sync_regions();self.status.setText("Click inside this region in the 3D view.",error=True);return
             filtered.append(pl.inverse().multVec(point))
         self.obj.KeepPoints=filtered;self.kept=self.obj.Proxy.picked(self.obj,self.parts);self.sync_regions()
 
@@ -260,7 +261,7 @@ class TrimPanel(BasePanel):
                     except Exception:pass
             self.valid=bool(self.kept)
             if self.parts:self.status.setText("{} regions — {} to keep. {}".format(len(self.parts),len(self.kept),
-                "Use the list to restore hidden regions." if self.kept else "Click a region or tick the list."))
+                "Use the list to restore hidden regions." if self.kept else "Click a region or tick the list."),error=not self.valid)
         finally:self.busy=False
 
     def refresh(self,*_):
@@ -284,7 +285,7 @@ class TrimPanel(BasePanel):
             self.hide_source();self.sync_regions()
         except Exception as e:
             self.parts=[];self.kept=[];self.obj.Shape=Part.Shape()
-            self.restore_sources();self.sync_regions();self.status.setText(str(e))
+            self.restore_sources();self.sync_regions();self.status.setText(str(e),error=True)
 
     def setPreselection(self,docname,objname,subname,*_):
         if self.inputs.role=="tools" and self.mode.currentText() in ("Sketch curves","Curves on surface"):
@@ -299,12 +300,12 @@ class TrimPanel(BasePanel):
                 self.pick_region_point(App.Vector(point))
                 try:Gui.Selection.clearSelection()
                 except Exception:pass
-            except Exception as e:self.status.setText(str(e))
+            except Exception as e:self.status.setText(str(e),error=True)
 
     def accept(self):
         if not self.valid:return False
         self.obj.touch();self.doc.recompute()
-        if self.obj.StatusMessage!="OK":self.status.setText(self.obj.StatusMessage);return False
+        if self.obj.StatusMessage!="OK":self.status.setText(self.obj.StatusMessage,error=True);return False
         if self.obj.ViewObject:
             self.obj.ViewObject.ShapeColor=SURFACE_COLOR
             try:self.obj.ViewObject.DiffuseColor=[SURFACE_COLOR]*len(self.obj.Shape.Faces)
@@ -398,7 +399,7 @@ class ProjectionPanel(BasePanel):
         finally:self.busy=False
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         message="Projected curve ready — {} connected run(s).".format(len(self.obj.Shape.Wires)) if self.valid else self.obj.StatusMessage
-        self.status.setText(message)
+        self.status.setText(message,error=not self.valid)
 
     def setPreselection(self,docname,objname,subname,*_):
         if self.pick_role!="curves":self.removePreselection();return
@@ -440,15 +441,22 @@ class TrimProjectCommand:
     def Activated(self):
         doc=App.ActiveDocument
         if not doc or Gui.Control.activeDialog():return
+        initial=selected_entries(doc)
         doc.openTransaction("Create "+self.kind)
         try:
             if self.kind=="Trim Surface":
                 obj=create_trim(doc)
+                TrimProjectView(obj.ViewObject,self.kind);panel=TrimPanel(obj)
+                # More than one surface may be source or cutter: do not guess.
+                surfaces=[e for e in initial if _is_surface(e[0],e[1]) and not e[0].Shape.Solids and not is_datum_plane(e[0])]
+                panel.inputs.prefill("source",surfaces)
+                if obj.Source:
+                    panel.inputs.prefill("tools",[e for e in initial if is_datum_plane(e[0])])
             else:
-                # Inputs remain unregistered until the corresponding button
-                # is pressed, even if the user preselected geometry.
                 obj=create_projection(doc)
-            TrimProjectView(obj.ViewObject,self.kind)
-            Gui.Control.showDialog(TrimPanel(obj) if self.kind=="Trim Surface" else ProjectionPanel(obj))
+                TrimProjectView(obj.ViewObject,self.kind);panel=ProjectionPanel(obj)
+                panel.inputs.prefill("curves",[e for e in initial if _is_curve(e[0],e[1])])
+                panel.inputs.prefill("targets",[e for e in initial if _is_surface(e[0],e[1])])
+            Gui.Control.showDialog(panel)
         except Exception as e:
             doc.abortTransaction();App.Console.PrintError("Campsmith "+self.kind+": "+str(e)+"\n")

@@ -2,6 +2,7 @@
 """Stitch task panel: entire source objects from tree or viewport selection."""
 import FreeCAD as App
 import FreeCADGui as Gui
+from .task_status import StatusLabel
 from .gui import QtWidgets,subobject_ref
 from .input_selection import InputSelection,selected_entries,recompute_preview
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
@@ -44,7 +45,7 @@ class StitchPanel:
         self.tolerance.setToolTip("Working tolerance for retrying unmatched edges; native sewing is tried first.")
         settings=QtWidgets.QFormLayout();settings.addRow("Sewing tolerance",self.tolerance);layout.addLayout(settings)
         self.hide=QtWidgets.QCheckBox("Hide source surfaces after OK");self.hide.setChecked(True);layout.addWidget(self.hide)
-        self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
+        self.status=StatusLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         hint=QtWidgets.QLabel("Select complete surface objects. Open result: Shell. Closed result: Solid automatically.")
         hint.setWordWrap(True);layout.addWidget(hint)
         self.tolerance.valueChanged.connect(self.refresh)
@@ -68,7 +69,12 @@ class StitchPanel:
 
     def add_selection(self):self.inputs.request("surfaces")
 
-    def register(self,entries):return self.add_refs(selected_surfaces(self.doc,self.obj,entries))
+    def register(self,entries):
+        refs=selected_surfaces(self.doc,self.obj,entries)
+        if entries and not refs:
+            self.status.setText("Select surface objects or shells, not solids or curves.",error=True)
+            return False
+        return self.add_refs(refs)
 
     def addSelection(self,docname,objname,subname,point):
         self.inputs.handle(docname,objname,subname,point)
@@ -92,7 +98,7 @@ class StitchPanel:
             if self.obj.UsedToleranceFallback:
                 text+="\nTolerance retry used. Maximum BRep tolerance: {:.7g} mm.".format(self.obj.MaximumTolerance)
             self.status.setText(text)
-        else:self.status.setText(self.obj.StatusMessage or "Select at least two surface objects.")
+        else:self.status.setText(self.obj.StatusMessage or "Select at least two surface objects.",error=True)
 
     def cleanup(self):
         self.inputs.cancel()
@@ -139,9 +145,12 @@ class StitchCommand:
     def Activated(self):
         doc=App.ActiveDocument
         if not doc or Gui.Control.activeDialog():return
+        initial=selected_entries(doc)
         doc.openTransaction("Create Stitch")
         try:
             obj=create_stitch(doc,[])
-            StitchViewProvider(obj.ViewObject);Gui.Control.showDialog(StitchPanel(obj))
+            StitchViewProvider(obj.ViewObject);panel=StitchPanel(obj)
+            panel.inputs.prefill("surfaces",initial)
+            Gui.Control.showDialog(panel)
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith Surface Stitch: "+str(exc)+"\n")

@@ -13,7 +13,12 @@ from .offset_thickness import _skin
 
 MODES=("Skin","Pipe","Recto verso")
 JOINS=("Arc","Tangent","Intersection")
-DEFAULT_TOLERANCE=1e-4
+DEFAULT_TOLERANCE=1e-4  # Existing Thickness default.
+NATIVE_OFFSET_TOLERANCE=1e-7  # Part::Offset uses OCCT Precision::Confusion().
+
+
+def default_tolerance(kind):
+    return NATIVE_OFFSET_TOLERANCE if kind=="Offset" else DEFAULT_TOLERANCE
 
 
 def _source_geometry(source,names):
@@ -56,12 +61,12 @@ def _thickness(solid,openings,value,tol,intersection,self_intersection,mode,join
         return solid.makeThickness(openings,value,tol)
 
 
-def build_wall(source,names=(),kind="Offset",value=1.,tolerance=DEFAULT_TOLERANCE,
+def build_wall(source,names=(),kind="Offset",value=1.,tolerance=None,
                mode="Skin",join="Arc",intersection=False,self_intersection=False,
                fill=False,refine=False):
     """Return the native shape-operation result and a method label."""
     if kind not in ("Offset","Thickness"):raise ValueError("Unknown wall command.")
-    value=float(value);tolerance=float(tolerance)
+    value=float(value);tolerance=float(default_tolerance(kind) if tolerance is None else tolerance)
     if not math.isfinite(value) or abs(value)<1e-7:raise ValueError("Enter a nonzero signed distance.")
     if not math.isfinite(tolerance) or not 1e-7<=tolerance<=.01:
         raise ValueError("Tolerance must be 0.0000001–0.01 mm.")
@@ -106,7 +111,7 @@ class WallFeature:
         obj.addProperty("App::PropertyDistance","Value","Parameters","Signed offset or wall distance.")
         # PropertyDistance permits negative offsets, unlike a positive-only length.
         obj.Value=1.
-        obj.addProperty("App::PropertyLength","Tolerance","Parameters");obj.Tolerance=DEFAULT_TOLERANCE
+        obj.addProperty("App::PropertyLength","Tolerance","Parameters");obj.Tolerance=default_tolerance(kind)
         obj.addProperty("App::PropertyEnumeration","Mode","Parameters");obj.Mode=list(MODES)
         obj.addProperty("App::PropertyEnumeration","Join","Parameters");obj.Join=list(JOINS)
         for name in ("Intersection","SelfIntersection","Refine"):

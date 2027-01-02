@@ -2,7 +2,8 @@
 """Compare CAMPSMITH-owned features to ordinary native Part geometry."""
 import os,tempfile,unittest
 import FreeCAD as A,Part
-from campsmith_surface.wall import build_wall,create_wall_feature
+from campsmith_surface.wall import build_wall,create_wall_feature,NATIVE_OFFSET_TOLERANCE
+from campsmith_surface.stitch import create_stitch
 V=A.Vector
 
 
@@ -29,6 +30,35 @@ class IndependentWallTests(unittest.TestCase):
                     self.assertAlmostEqual(our.Shape.Volume,native.Shape.Volume,places=5)
             self.assertIn(src,our.OutList)
         self.assertAlmostEqual(self.doc.Plate.Shape.Area,150)
+
+    def test_stitched_shell_native_parity(self):
+        # One connected planar seam, a sharp corner, and a tangent cylinder
+        # seam. Both signed directions and native join types must match.
+        a=self.feature("PlateA",Part.makePlane(10,10))
+        b=self.feature("PlateB",Part.makePlane(10,10,V(10,0,0)))
+        c=self.feature("Corner",Part.Face(Part.makePolygon([
+            V(10,0,0),V(10,10,0),V(10,10,10),V(10,0,10),V(10,0,0)])))
+        d=self.feature("CylinderA",Part.makeCircle(10,V(),V(0,0,1),0,180).extrude(V(0,0,10)))
+        e=self.feature("CylinderB",Part.makeCircle(10,V(0,0,10),V(0,0,1),0,180).extrude(V(0,0,10)))
+        for faces in ((a,b),(a,c),(d,e)):
+            src=create_stitch(self.doc,faces);self.doc.recompute()
+            self.assertEqual(src.ResultType,"Shell")
+            ours=create_wall_feature(self.doc,"Offset",(src,[""]))
+            native=self.doc.addObject("Part::Offset","NativeShellOffset");native.Source=src
+            self.assertAlmostEqual(ours.Tolerance.Value,NATIVE_OFFSET_TOLERANCE,places=12)
+            for join in ("Arc","Intersection"):
+                ours.Join=join;native.Join=join
+                for value in (1.,-1.):
+                    ours.Value=value;native.Value=value;self.doc.recompute()
+                    self.assertEqual(ours.StatusMessage,"OK")
+                    self.assertTrue(ours.Shape.isValid())
+                    self.assertTrue(native.Shape.isValid())
+                    self.assertEqual(len(ours.Shape.Shells),1)
+                    self.assertEqual(len(ours.Shape.Faces),len(native.Shape.Faces))
+                    self.assertAlmostEqual(ours.Shape.Area,native.Shape.Area,places=5)
+            # Explicitly stored custom tolerances stay editable and are preserved.
+            ours.Tolerance=0.0001;self.doc.recompute()
+            self.assertEqual(ours.StatusMessage,"OK")
 
     def test_thickness_native_openings_and_join_parity(self):
         box=self.feature("Box",Part.makeBox(10,12,15))

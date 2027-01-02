@@ -2,8 +2,9 @@
 """Explicit, one-shot input picking shared by CAMPSMITH task panels.
 
 A button registers currently selected compatible geometry or arms its role.
-Only that role receives viewport/tree clicks; Ctrl keeps multi-input roles
-armed. No global selection preferences or selection gates are modified.
+New commands may register the selection captured before activation,
+without arming any role. Only an explicitly armed role receives subsequent
+viewport/tree clicks; Ctrl keeps multi-input roles armed. No global selection preferences or selection gates are modified.
 """
 import FreeCADGui as Gui
 
@@ -85,9 +86,18 @@ class InputSelection:
         try:
             return bool(self.roles[role][2](entries))
         except Exception as exc:
-            self.panel.status.setText(str(exc))
+            self.panel.status.setText(str(exc),error=True)
             return False
         finally:self.busy=False
+
+    def prefill(self,role,entries):
+        """Register startup inputs through the normal handler, always idle.
+
+        The command captures entries before creating its feature. Editing an
+        existing feature does not call this method. Empty input never arms.
+        """
+        if self.busy or self.panel.finished or self.role is not None:return False
+        return self._apply(role,entries)
 
     def request(self,role):
         if self.busy or self.panel.finished:return
@@ -96,9 +106,14 @@ class InputSelection:
             if self.refresh_on_finish:self.panel.refresh()
             return
         self.cancel()
+        status=self.panel.status
+        revision=status.revision
         if self._apply(role,selected_entries(self.panel.doc,getattr(self.panel,"obj",None))):
             return
-        self.set_role(role);self.prompt()
+        error=status.text() if status.revision!=revision and status.is_error else None
+        self.set_role(role)
+        if error is not None:status.setText(error,error=True)
+        else:self.prompt()
 
     def ctrl_held(self):
         from .gui import QtWidgets,QtCore

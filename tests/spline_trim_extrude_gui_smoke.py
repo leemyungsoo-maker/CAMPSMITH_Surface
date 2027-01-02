@@ -30,8 +30,12 @@ try:
     assert len(trim.Shape.Faces)==1
     e=create_extrude(doc);p=ExtrudePanel(e)
     Gui.Selection.clearSelection();Gui.Selection.addSelection(trim,"Face1");p.add_button.click()
-    assert p.refs==[(trim,["Face1"])] and p.inputs.role is None and not p.valid
-    assert "no single normal" in p.status.text(),p.status.text()
+    assert p.refs==[(trim,["Face1"])] and p.inputs.role is None and p.valid,p.status.text()
+    assert "center normal" in p.status.text() and not p.taper.isEnabled(),p.status.text()
+    p.reverse.setChecked(True)
+    assert p.valid and e.Reversed,p.status.text()
+    p.reverse.setChecked(False)
+    assert p.valid and not e.Reversed,p.status.text()
     p.direction.setCurrentText("Z")
     assert p.valid and not p.taper.isEnabled() and len(e.Shape.Faces)==1,p.status.text()
     assert len(p.preview_refs())==1

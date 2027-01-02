@@ -2,13 +2,14 @@
 """Minimal Boundary Surface panel: curves, edges, and per-edge tangency."""
 import FreeCAD as App
 import FreeCADGui as Gui
+from .task_status import StatusLabel
 from .gui import QtCore, QtWidgets, subobject_ref, ProfileLabels
 from .patch_gui import selected_boundary
 from .patch import boundary_chain
 from .boundary import create_boundary, SurfaceBoundary
 from .loft import _world_shape
 from .selection_preview import ChainOverlay
-from .input_selection import InputSelection,recompute_preview
+from .input_selection import selected_entries,InputSelection,recompute_preview
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 
 
@@ -129,7 +130,7 @@ class BoundaryPanel:
         inner_layout.addLayout(row)
         hint=QtWidgets.QLabel("One closed boundary. Curve G1 uses a virtual face normal to the curve plane. Internal curves constrain the shape without closing the boundary.")
         hint.setWordWrap(True);layout.addWidget(hint)
-        self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
+        self.status=StatusLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.sync();self.refresh()
         try:Gui.Selection.addObserver(self);self.observing=True
         except Exception:pass
@@ -198,11 +199,11 @@ class BoundaryPanel:
                 message=self.status.text()
                 self.curve_tangents,self.tangents,self.curvatures=previous
                 self.refresh()
-                self.status.setText("Continuity unchanged — "+message)
+                self.status.setText("Continuity unchanged — "+message,error=True)
         except Exception as exc:
             self.curve_tangents,self.tangents,self.curvatures=previous
             self.refresh()
-            self.status.setText("Continuity unchanged — "+str(exc))
+            self.status.setText("Continuity unchanged — "+str(exc),error=True)
         finally:
             button.setText(self.continuity_label(ref,curve))
             self.form.setEnabled(True);self.calculating=False
@@ -305,7 +306,7 @@ class BoundaryPanel:
         if self.curvatures:
             self.valid=False
             self.update_labels();self.overlay.selected(self.curves+self.edges+self.internal)
-            self.status.setText("Legacy G2 is temporarily disabled. Choose G0/G1 on every legacy edge to edit, or Cancel to preserve the saved settings.")
+            self.status.setText("Legacy G2 is temporarily disabled. Choose G0/G1 on every legacy edge to edit, or Cancel to preserve the saved settings.",error=True)
             return
         self.obj.BoundaryCurves=_group(self.curves);self.obj.BoundaryEdges=_group(self.edges)
         self.obj.TangentEdges=_group(self.tangents);self.obj.CurvatureEdges=_group(self.curvatures)
@@ -314,7 +315,7 @@ class BoundaryPanel:
         recompute_preview(self,bool(self.curves or self.edges),"Select boundary curves and/or surface edges.")
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         self.status.setText(("Boundary surface ready — "+str(len(self.tangents)+len(self.curve_tangents))+" G1, "+str(len(self.internal))+" internal curve(s) verified.")
-                            if self.valid else self.obj.StatusMessage or "Choose a closed boundary.")
+                            if self.valid else self.obj.StatusMessage or "Choose a closed boundary.",error=not self.valid)
         if self.valid and self.obj.MaximumTolerance.Value>1e-4:
             self.status.setText(self.status.text()+"\nBRep tolerance: {:.6g} mm; check geometry before Thickness.".format(self.obj.MaximumTolerance.Value))
 
@@ -361,9 +362,12 @@ class BoundaryCommand:
     def Activated(self):
         doc=App.ActiveDocument
         if not doc or Gui.Control.activeDialog():return
+        initial=selected_entries(doc)
         doc.openTransaction("Create Boundary Surface")
         try:
             obj=create_boundary(doc,[],[])
-            BoundaryViewProvider(obj.ViewObject);Gui.Control.showDialog(BoundaryPanel(obj))
+            BoundaryViewProvider(obj.ViewObject);panel=BoundaryPanel(obj)
+            panel.inputs.prefill("boundary",initial)
+            Gui.Control.showDialog(panel)
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith Boundary Surface: "+str(exc)+"\n")

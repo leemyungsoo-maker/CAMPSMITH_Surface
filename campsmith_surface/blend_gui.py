@@ -2,8 +2,9 @@
 """Interactive FreeCAD task panel for the parametric 3D Blend Curve."""
 import FreeCAD as App
 import FreeCADGui as Gui
+from .task_status import StatusLabel
 from .gui import QtWidgets, subobject_ref
-from .input_selection import InputSelection,recompute_preview
+from .input_selection import selected_entries,InputSelection,recompute_preview
 from . import icon_path
 from .blend import (CONTINUITY, create_blend, resolve_edge, edge_point,
                     default_parameters)
@@ -139,7 +140,7 @@ class BlendPanel:
         self.hint=QtWidgets.QLabel("Pick near the end of each curve in the 3D view.")
         self.hint.setWordWrap(True);layout.addWidget(self.hint)
         self.ends=[BlendEndControls(self,i,layout) for i in range(2)]
-        self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
+        self.status=StatusLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.markers=Markers()
         try:
             Gui.Selection.addObserver(self);self.observing=True
@@ -186,12 +187,12 @@ class BlendPanel:
     def refresh(self,*_):
         if any(end.continuity.currentIndex()>=2 for end in self.ends):
             self.valid=False
-            self.status.setText("Legacy G2/G3 is temporarily disabled. Choose G0/G1 at both ends to edit, or Cancel to preserve the saved settings.")
+            self.status.setText("Legacy G2/G3 is temporarily disabled. Choose G0/G1 at both ends to edit, or Cancel to preserve the saved settings.",error=True)
             return
         for end in self.ends:end.write()
         recompute_preview(self,all(end.ref for end in self.ends),"Select the two blend curves.")
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
-        self.status.setText("Preview ready — length {:.3f} mm".format(self.obj.Shape.Length) if self.valid else self.obj.StatusMessage)
+        self.status.setText("Preview ready — length {:.3f} mm".format(self.obj.Shape.Length) if self.valid else self.obj.StatusMessage,error=not self.valid)
         self.markers.update([(end.ref,end.parameter.value()) for end in self.ends])
         if self.armed is not None:self.hint.setText("Click near the intended endpoint of Curve {}.".format(self.armed+1))
         else:self.hint.setText("Adjust continuity, magnitude or position; pick again to replace an edge.")
@@ -240,10 +241,15 @@ class BlendCommand:
     def Activated(self):
         doc=App.ActiveDocument
         if not doc or Gui.Control.activeDialog():return
+        initial=selected_entries(doc)
         doc.openTransaction("Create Blend Curve")
         try:
             obj=create_blend(doc)
             BlendViewProvider(obj.ViewObject)
-            Gui.Control.showDialog(BlendPanel(obj))
+            panel=BlendPanel(obj)
+            edges=[e for e in initial if edge_ref(e[0],e[1])]
+            if len(edges)<=2:
+                for i,e in enumerate(edges):panel.inputs.prefill(i,[e])
+            Gui.Control.showDialog(panel)
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith Blend Curve: {}\n".format(exc))

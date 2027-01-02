@@ -189,14 +189,17 @@ def make_effect(mode, custom_path=None):
     effect.setName(_NODE_NAME)
     # BASE_COLOR lets the baked environment supply the apparent lighting.
     # The original material/lighting are restored implicitly at the end of
-    # the native SoSeparator. Use MODULATE, not DECAL, so FreeCAD's native
-    # per-face highlight colors can still modulate the texture.
+    # the native SoSeparator. PER_FACE intentionally avoids the native BRep
+    # selection material-remapping path for OVERALL/PER_PART that disables
+    # the texture on the entire face set. The native explicit overlay path
+    # then renders the selected face with its configured highlight color.
+    # FaceEffects supplies a white material entry for each mesh triangle.
     light = coin.SoLightModel()
     light.model.setValue(coin.SoLightModel.BASE_COLOR)
     material = coin.SoBaseColor()
     material.rgb.setValue(1.,1.,1.)
     binding = coin.SoMaterialBinding()
-    binding.value.setValue(coin.SoMaterialBinding.OVERALL)
+    binding.value.setValue(coin.SoMaterialBinding.PER_FACE)
     texture = _texture_node(mode, custom_path)
     # Sphere mapping follows the current viewing direction and normals,
     # unlike a texture projected on fixed world coordinates.
@@ -211,6 +214,28 @@ class FaceEffects:
     def __init__(self, mode, custom_path=None):
         self.effect = make_effect(mode, custom_path)
         self.parents = {}
+        self.material = self.effect.getChild(2)
+        self._material_count = 1
+
+    def _resize_materials(self, targets):
+        # The binding counts tessellation triangles, not topological faces.
+        # The same immutable white palette can be shared by every face group.
+        # Grow before inserting it or rendering a rebuilt, finer mesh; never
+        # shrink during inspection, avoiding per-frame material invalidation.
+        count = 1
+        for parent in targets.values():
+            for i in range(parent.getNumChildren()):
+                face = parent.getChild(i)
+                if _type(face) == "SoBrepFaceSet":
+                    count = max(count, face.coordIndex.getNum() // 4)
+        if count > self._material_count:
+            # Native BRep faces have three coordinate indices and a -1
+            # separator per triangle. White per-face entries avoid missing
+            # material indices when Coin renders the original mesh.
+            for start in range(self._material_count, count, 65536):
+                n = min(65536, count-start)
+                self.material.rgb.setValues(start, [(1.,1.,1.)]*n)
+            self._material_count = count
 
     def synchronize(self, roots):
         targets = {}
@@ -219,6 +244,7 @@ class FaceEffects:
                 continue
             for parent in _native_face_parents(root):
                 targets[_key(parent)] = parent
+        self._resize_materials(targets)
         for key, parent in list(self.parents.items()):
             if key not in targets:
                 self._release(parent)

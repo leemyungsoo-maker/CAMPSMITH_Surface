@@ -2,6 +2,7 @@
 """Live editable Mirror and Fillet panels."""
 import FreeCAD as App
 import FreeCADGui as Gui
+from .task_status import StatusLabel
 from .gui import QtWidgets,subobject_ref
 from .input_selection import InputSelection,selected_entries,recompute_preview
 from .edit import PLANES,FILLET_MODES,create_mirror,create_fillet,plane_from_ref,is_datum_plane
@@ -47,7 +48,7 @@ class EditPanel:
             self.hide=QtWidgets.QCheckBox("Hide source on OK");self.hide.setChecked(True);layout.addWidget(self.hide)
             self.mode.currentIndexChanged.connect(self.refresh)
             self.radius.valueChanged.connect(self.refresh)
-        self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
+        self.status=StatusLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.refresh()
         try:Gui.Selection.addObserver(self);self.observing=True
         except Exception:pass
@@ -147,7 +148,7 @@ class EditPanel:
                 o.ViewObject.Visibility=False
             elif selecting:self.show_source_for_selection()
             else:self.restore_sources()
-        self.status.setText(self.kind+" preview ready" if self.valid else self.obj.StatusMessage)
+        self.status.setText(self.kind+" preview ready" if self.valid else self.obj.StatusMessage,error=not self.valid)
 
     def show_source_for_selection(self):
         if self.kind!="Fillet":return
@@ -201,10 +202,17 @@ class EditCommand:
     def Activated(self):
         doc=App.ActiveDocument
         if not doc or Gui.Control.activeDialog():return
+        initial=selected_entries(doc)
         doc.openTransaction("Create "+self.kind)
         try:
             if self.kind=="Mirror":obj=create_mirror(doc)
             else:obj=create_fillet(doc)
-            EditViewProvider(obj.ViewObject,self.kind);Gui.Control.showDialog(EditPanel(obj,self.kind))
+            EditViewProvider(obj.ViewObject,self.kind);panel=EditPanel(obj,self.kind)
+            if self.kind=="Mirror":
+                panel.inputs.prefill("source",[e for e in initial if not is_datum_plane(e[0])])
+                if obj.Source:
+                    panel.inputs.prefill("plane",[e for e in initial if is_datum_plane(e[0])])
+            else:panel.inputs.prefill("source",initial)
+            Gui.Control.showDialog(panel)
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith "+self.kind+": "+str(exc)+"\n")
