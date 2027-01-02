@@ -8,14 +8,11 @@ class CampsmithSurfaceWorkbench(Workbench):
     Icon = icon_path("workbench.svg")
 
     def Initialize(self):
-        # Importing PartGui registers the genuine native commands before the toolbar is built.
-        # Do not switch workbenches or wrap the native geometry result.
-        import PartGui
         from campsmith_surface import gui
         gui.register_commands()
-        curves = ["CampsmithSurface_Sketch", "CampsmithSurface_BlendCurve", "CampsmithSurface_ProjectedCurve"]
+        curves = ["CampsmithSurface_Sketch", "CampsmithSurface_BlendCurve", "CampsmithSurface_ProjectedCurve", "CampsmithSurface_Wrap"]
         create = ["CampsmithSurface_Loft", "CampsmithSurface_Extrude", "CampsmithSurface_Sweep", "CampsmithSurface_Revolve", "CampsmithSurface_Patch", "CampsmithSurface_Boundary"]
-        edit = ["CampsmithSurface_Stitch", "CampsmithSurface_Unstitch", "CampsmithSurface_Trim", "Part_Offset", "Part_Thickness", "CampsmithSurface_Mirror", "CampsmithSurface_Fillet", "CampsmithSurface_GeometryCheck"]
+        edit = ["CampsmithSurface_Stitch", "CampsmithSurface_Unstitch", "CampsmithSurface_Trim", "CampsmithSurface_Offset", "CampsmithSurface_Thickness", "CampsmithSurface_Mirror", "CampsmithSurface_Fillet", "CampsmithSurface_GeometryCheck"]
         display = ["CampsmithSurface_StandardView", "CampsmithSurface_ReflectionView", "CampsmithSurface_ZebraView", "CampsmithSurface_ViewSettings"]
         self.appendToolbar("Campsmith Create Curve", curves)
         self.appendToolbar("Campsmith Create Surface", create)

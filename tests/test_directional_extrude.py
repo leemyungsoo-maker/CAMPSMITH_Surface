@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Spatial curves, trimmed surface holes, cap and persistence regressions."""
 import os,tempfile,unittest
-import FreeCAD as A,Part,PartDesign
+import FreeCAD as A,Part,PartDesign,Sketcher
 from campsmith_surface.extrude import build_extrude,create_extrude
-from campsmith_surface.trim_project import create_projection,trim_regions
+from campsmith_surface.trim_project import create_projection,create_trim,trim_regions
 from campsmith_surface.patch import boundary_chain,free_edge_indices,build_patch
 from campsmith_surface.boundary import make_boundary
 from campsmith_surface.stitch import stitch_shapes
@@ -58,3 +58,55 @@ class DirectionalExtrudeTests(unittest.TestCase):
                 for cap in (build_patch(refs),make_boundary([],refs)):
                     self.assertTrue(cap.isValid())
                     self.assertEqual(stitch_shapes([trim.Shape,shape,cap])[0].ShapeType,"Shell")
+
+
+    def test_projected_bspline_trim_and_face_or_edge_extrude(self):
+        # General NURBS source, not merely an analytic plane or cylinder.
+        surf=Part.BSplineSurface()
+        surf.interpolate([[V(x,y,.035*(x-10)**2+.01*(y-10)**2+.02*(x-10)*(y-10))
+                           for y in (0,5,10,15,20)] for x in (0,5,10,15,20)])
+        source=self.feat("SplineSurface",surf.toShape())
+        points=[(3,5),(6,3),(12,4),(15,9),(12,14),(5,11)]
+        c=Part.BSplineCurve();c.interpolate([V(x,y,0) for x,y in points],PeriodicFlag=True)
+        sketch=self.doc.addObject("Sketcher::SketchObject","SplineSketch")
+        sketch.addGeometry(c,False);sketch.Placement.Base=V(0,0,20)
+        project=create_projection(self.doc,[(sketch,[])],[(source,[])])
+        self.doc.recompute()
+        self.assertEqual(project.StatusMessage,"OK")
+        self.assertEqual(len(project.Shape.Wires),1)
+        self.assertTrue(project.Shape.Wires[0].isClosed())
+        self.assertTrue(all(e.Curve.Degree>1 and str(e.Curve.Continuity)!="C0" for e in project.Shape.Edges))
+        parts=trim_regions(source.Shape,"Curves on surface",[(project,["Edge1"])],extend=False)
+        self.assertEqual(len(parts),2)
+        self.assertLess(abs(sum(p.Area for p in parts)-source.Shape.Area),source.Shape.Area*1e-5)
+        for part in parts:part.check(True)
+        # Keep both regions in a single actual editable Trim feature.
+        trim=create_trim(self.doc,source);trim.ToolType="Curves on surface";trim.Tools=[(project,["Edge1"])]
+        u0,u1,v0,v1=source.Shape.ParameterRange
+        trim.KeepPoints=[source.Shape.valueAt(u0+(u1-u0)*a,v0+(v1-v0)*b) for a,b in ((.5,.5),(.02,.02))]
+        self.doc.recompute();self.assertEqual(trim.StatusMessage,"OK");self.assertEqual(len(trim.Shape.Faces),2)
+        j=min(range(len(trim.Shape.Faces)),key=lambda i:trim.Shape.Faces[i].Area)
+        face=trim.Shape.Faces[j];face_name="Face"+str(j+1)
+        edge_name="Edge"+str(next(i+1 for i,e in enumerate(trim.Shape.Edges) if e.isSame(face.Edges[0])))
+        with self.assertRaisesRegex(ValueError,"no single normal"):
+            build_extrude([(trim,[face_name])],3)
+        for sub in (face_name,edge_name):
+            for reverse in (False,True):
+                s,method,_=build_extrude([(trim,[sub])],3,reverse,direction="Z")
+                self.assertTrue(s.isValid());self.assertFalse(s.Solids)
+                self.assertEqual(len(s.Faces),1)
+                s.check(True)
+                for point in face.Edges[0].discretize(17):
+                    self.assertLess(distance(point,s),1e-4)
+                    self.assertLess(distance(point+V(0,0,-3 if reverse else 3),s),1e-4)
+        e=create_extrude(self.doc,[(trim,[face_name])]);e.Direction="Z"
+        self.doc.recompute();self.assertEqual(e.StatusMessage,"OK")
+
+    def test_planar_face_boundary_with_hole(self):
+        plane=Part.makePlane(10,10).cut(Part.Face(Part.Wire([Part.makeCircle(2,V(5,5,0))])))
+        obj=self.feat("PlanarHole",plane)
+        s,method,_=build_extrude([(obj,["Face1"])],3)
+        self.assertTrue(s.isValid());self.assertEqual(len(s.Faces),5)
+        self.assertFalse(s.Solids);s.check(True)
+        with self.assertRaisesRegex(ValueError,"zero taper"):
+            build_extrude([(obj,["Face1"])],3,taper=5)

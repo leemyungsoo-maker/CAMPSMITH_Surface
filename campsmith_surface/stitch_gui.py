@@ -3,6 +3,7 @@
 import FreeCAD as App
 import FreeCADGui as Gui
 from .gui import QtWidgets,subobject_ref
+from .input_selection import InputSelection,selected_entries,recompute_preview
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 from .stitch import create_stitch,DEFAULT_TOLERANCE,MIN_TOLERANCE,MAX_TOLERANCE
 
@@ -15,24 +16,15 @@ def _usable(obj,doc,exclude=None):
     return bool(obj.Shape.Faces) and not obj.Shape.Solids
 
 
-def selected_surfaces(doc,exclude=None):
-    picked=[]
-    for selection in Gui.Selection.getSelectionEx():
-        source=selection.Object
-        if not source or source.Document!=doc:continue
-        for name in list(selection.SubElementNames) or [""]:
-            obj,sub=subobject_ref(source,name)
-            # A click on an individual face/edge chooses the complete surface
-            # feature, not merely that face of a multi-face loft.
-            if _usable(obj,doc,exclude) and obj not in picked:picked.append(obj)
-    return picked
+def selected_surfaces(doc,exclude=None,entries=None):
+    return list(dict.fromkeys(o for o,_,_ in selected_entries(doc,exclude) if _usable(o,doc,exclude))) if entries is None else list(dict.fromkeys(o for o,_,_ in entries if _usable(o,doc,exclude)))
 
 
 class StitchPanel:
     def __init__(self,obj):
         self.obj,self.doc=obj,obj.Document
         self.refs=list(obj.Sources)
-        self.finished=False;self.observing=False
+        self.finished=False;self.observing=False;self.inputs=InputSelection(self)
         self.form=QtWidgets.QWidget();self.form.setWindowTitle("Stitch")
         layout=QtWidgets.QVBoxLayout(self.form)
         layout.addWidget(QtWidgets.QLabel("Surfaces"))
@@ -41,7 +33,9 @@ class StitchPanel:
         self.list.setMaximumHeight(150);layout.addWidget(self.list)
         row=QtWidgets.QHBoxLayout()
         for title,fn in (("Add selection",self.add_selection),("Remove",self.remove),("Clear",self.clear)):
-            btn=QtWidgets.QPushButton(title);btn.clicked.connect(fn);row.addWidget(btn)
+            btn=QtWidgets.QPushButton(title);row.addWidget(btn)
+            if title=="Add selection":self.inputs.bind("surfaces",btn,self.register,"Select surface objects.");self.add_button=btn
+            else:btn.clicked.connect(fn)
         layout.addLayout(row)
         self.tolerance=QtWidgets.QDoubleSpinBox()
         self.tolerance.setDecimals(7);self.tolerance.setRange(MIN_TOLERANCE,MAX_TOLERANCE)
@@ -69,18 +63,15 @@ class StitchPanel:
 
     def add_refs(self,refs):
         new=[obj for obj in refs if _usable(obj,self.doc,self.obj) and obj not in self.refs]
-        if new:
-            self.refs.extend(new);self.sync();self.refresh()
+        if not new:return False
+        self.refs.extend(new);self.sync();self.refresh();return True
 
-    def add_selection(self):
-        self.add_refs(selected_surfaces(self.doc,self.obj))
+    def add_selection(self):self.inputs.request("surfaces")
+
+    def register(self,entries):return self.add_refs(selected_surfaces(self.doc,self.obj,entries))
 
     def addSelection(self,docname,objname,subname,point):
-        if self.finished or docname!=self.doc.Name:return
-        source=self.doc.getObject(objname)
-        if not source:return
-        obj,_=subobject_ref(source,subname)
-        self.add_refs([obj])
+        self.inputs.handle(docname,objname,subname,point)
 
     def remove(self):
         for i in sorted([self.list.row(item) for item in self.list.selectedItems()],reverse=True):
@@ -88,12 +79,12 @@ class StitchPanel:
         self.sync();self.refresh()
 
     def clear(self):
-        self.refs=[];self.sync();self.refresh()
+        self.inputs.cancel();self.refs=[];self.sync();self.refresh()
 
     def refresh(self,*_):
         self.obj.Sources=list(self.refs)
         self.obj.Tolerance=self.tolerance.value()
-        self.doc.recompute()
+        recompute_preview(self,len(self.refs)>=2,"Select at least two surface objects.")
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         if self.valid:
             text="{} ready — {} face(s), {} free edge(s).".format(
@@ -104,6 +95,7 @@ class StitchPanel:
         else:self.status.setText(self.obj.StatusMessage or "Select at least two surface objects.")
 
     def cleanup(self):
+        self.inputs.cancel()
         if self.observing:
             try:Gui.Selection.removeObserver(self)
             except Exception:pass
@@ -149,7 +141,7 @@ class StitchCommand:
         if not doc or Gui.Control.activeDialog():return
         doc.openTransaction("Create Stitch")
         try:
-            obj=create_stitch(doc,selected_surfaces(doc))
+            obj=create_stitch(doc,[])
             StitchViewProvider(obj.ViewObject);Gui.Control.showDialog(StitchPanel(obj))
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith Surface Stitch: "+str(exc)+"\n")

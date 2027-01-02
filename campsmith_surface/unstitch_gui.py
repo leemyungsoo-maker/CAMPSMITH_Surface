@@ -3,6 +3,7 @@
 import FreeCAD as App
 import FreeCADGui as Gui
 from .gui import QtWidgets,subobject_ref
+from .input_selection import InputSelection
 from . import icon_path,SURFACE_COLOR,SURFACE_LINE_COLOR
 from .unstitch import MODES,default_mode,split_source,create_unstitch
 
@@ -19,13 +20,13 @@ def _source_picks(doc):
 
 class UnstitchPanel:
     def __init__(self,doc,source=None):
-        self.doc=doc;self.source=source;self.finished=False;self.observing=False;self.picking=False;self.outputs=[]
+        self.doc=doc;self.source=source;self.finished=False;self.observing=False;self.outputs=[];self.inputs=InputSelection(self)
         self.form=QtWidgets.QWidget();self.form.setWindowTitle("Unstitch")
         layout=QtWidgets.QVBoxLayout(self.form)
         box=QtWidgets.QGroupBox("Source");sl=QtWidgets.QVBoxLayout(box)
         self.source_label=QtWidgets.QLabel();self.source_label.setWordWrap(True);sl.addWidget(self.source_label)
         self.pick_button=QtWidgets.QPushButton("Use selected object");self.pick_button.setCheckable(True)
-        self.pick_button.clicked.connect(self.pick_source);sl.addWidget(self.pick_button);layout.addWidget(box)
+        self.inputs.bind("source",self.pick_button,self.register_source,"Select one surface, shell, solid or compound.",multi=False);sl.addWidget(self.pick_button);layout.addWidget(box)
         grid=QtWidgets.QFormLayout();self.mode=QtWidgets.QComboBox();self.mode.addItems(MODES)
         self.mode.setCurrentText(default_mode(source));grid.addRow("Separation",self.mode);layout.addLayout(grid)
         self.parts_list=QtWidgets.QListWidget();self.parts_list.setMaximumHeight(160);layout.addWidget(self.parts_list)
@@ -39,27 +40,23 @@ class UnstitchPanel:
         b=QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel
         return int(getattr(b,"value",b))
 
-    def _picking(self,enabled):
-        self.picking=enabled;self.pick_button.setChecked(enabled)
-        self.pick_button.setText("Selecting..." if enabled else "Use selected object")
+    @property
+    def picking(self):return self.inputs.role=="source"
 
     def _set_source(self,source):
-        self.source=source;self._picking(False)
+        self.source=source
         self.mode.blockSignals(True);self.mode.setCurrentText(default_mode(source));self.mode.blockSignals(False)
         self.refresh()
 
-    def pick_source(self):
-        if self.picking:self._picking(False);self.refresh();return
-        picks=_source_picks(self.doc)
-        if len(picks)==1:self._set_source(picks[0]);return
-        self._picking(True);self.status.setText("Select one surface, shell, solid or compound.")
+    def pick_source(self):self.inputs.request("source")
+
+    def register_source(self,entries):
+        picks=list(dict.fromkeys(o for o,_,_ in entries if hasattr(o,"Shape") and o.Shape.Faces))
+        if len(picks)!=1 or picks[0]==self.source:return False
+        self._set_source(picks[0]);return True
 
     def addSelection(self,docname,objname,subname,point):
-        if self.finished or not self.picking or docname!=self.doc.Name:return
-        source=self.doc.getObject(objname)
-        if not source:return
-        obj,_=subobject_ref(source,subname)
-        if obj and hasattr(obj,"Shape") and obj.Shape.Faces:self._set_source(obj)
+        self.inputs.handle(docname,objname,subname,point)
 
     def refresh(self,*_):
         self.source_label.setText(self.source.Label if self.source else "None")
@@ -73,6 +70,7 @@ class UnstitchPanel:
         except Exception as exc:self.status.setText(str(exc))
 
     def cleanup(self):
+        self.inputs.cancel()
         if self.observing:
             try:Gui.Selection.removeObserver(self)
             except Exception:pass
@@ -120,7 +118,6 @@ class UnstitchCommand:
         if not doc or Gui.Control.activeDialog():return
         doc.openTransaction("Create Unstitch")
         try:
-            picks=_source_picks(doc)
-            Gui.Control.showDialog(UnstitchPanel(doc,picks[0] if len(picks)==1 else None))
+            Gui.Control.showDialog(UnstitchPanel(doc))
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith Unstitch: "+str(exc)+"\n")

@@ -7,19 +7,14 @@ from .gui import QtWidgets,QtCore,subobject_ref
 from .loft import connected_edge_names,normalize_refs
 from .edit import is_datum_plane
 from .selection_preview import ChainOverlay,flatten_refs
+from .input_selection import InputSelection,selected_entries,pairs
 from .trim_project import (TRIM_TOOLS,PROJECTIONS,DIRECTIONS,PLANE_NORMALS,
                            create_trim,create_projection,_direction,_nearest_index,
                            _placement,_compound)
 from . import icon_path,SURFACE_COLOR,SURFACE_LINE_COLOR
 
 def _picks(doc,exclude):
-    out=[]
-    for sel in Gui.Selection.getSelectionEx():
-        if not sel.Object or sel.Object.Document!=doc:continue
-        for name in sel.SubElementNames or [""]:
-            o,n=subobject_ref(sel.Object,name)
-            if o and o!=exclude and o.Document==doc and (o,n) not in out:out.append((o,n))
-    return out
+    return pairs(selected_entries(doc,exclude))
 
 def _group(refs):
     out=[]
@@ -52,25 +47,30 @@ class DirectionControls:
         self.mode=QtWidgets.QComboBox();self.mode.addItems(DIRECTIONS);self.mode.setCurrentText(str(panel.obj.Direction))
         form.addRow("Direction",self.mode)
         self.label=QtWidgets.QLabel();self.label.setWordWrap(True);form.addRow("Reference",self.label)
-        row=QtWidgets.QHBoxLayout();self.pick_button=_button(row,"Use selected direction",self.pick);_button(row,"Clear",self.clear)
+        row=QtWidgets.QHBoxLayout();self.pick_button=QtWidgets.QPushButton("Use selected direction");row.addWidget(self.pick_button)
+        panel.inputs.bind("direction",self.pick_button,self.register,"Select one straight edge, axis, or planar face.",multi=False);_button(row,"Clear",self.clear)
         form.addRow(row);layout.addWidget(self.box)
         self.mode.currentIndexChanged.connect(panel.refresh)
         self.update()
 
-    def pick(self):
-        picks=_picks(self.panel.doc,self.panel.obj)
-        if len(picks)!=1:self.panel.status.setText("Select one straight edge, axis, or planar face.");return
-        o,n=picks[0]
-        if is_datum_plane(o):n=""
-        ref=(o,[n])
-        try:_direction("Selected",ref,[])
-        except Exception as e:self.panel.status.setText(str(e));return
-        self.panel.obj.DirectionReference=ref
+    def pick(self):self.panel.inputs.request("direction")
+
+    def register(self,entries):
+        refs=[]
+        for o,n,_ in entries:
+            if is_datum_plane(o):n=""
+            ref=(o,[n])
+            try:_direction("Selected",ref,[])
+            except Exception:continue
+            if ref not in refs:refs.append(ref)
+        if len(refs)!=1:return False
+        if self.panel.obj.DirectionReference==refs[0] and self.mode.currentText()=="Selected":return False
+        self.panel.obj.DirectionReference=refs[0]
         self.mode.blockSignals(True);self.mode.setCurrentText("Selected");self.mode.blockSignals(False)
-        self.panel.refresh()
+        self.panel.refresh();return True
 
     def clear(self):
-        self.panel.obj.DirectionReference=None
+        self.panel.inputs.cancel("direction");self.panel.obj.DirectionReference=None
         self.mode.setCurrentText("Automatic");self.panel.refresh()
 
     def update(self):
@@ -88,11 +88,12 @@ class BasePanel:
         self.overlay=ChainOverlay()
         self.status=QtWidgets.QLabel();self.status.setWordWrap(True)
         self.valid=False
+        self.inputs=InputSelection(self,lambda _:self.removePreselection())
     def observe(self):
         try:Gui.Selection.addObserver(self);self.observing=True
         except Exception:pass
     def cleanup(self):
-        self.overlay.close()
+        self.inputs.cancel();self.overlay.close()
         if self.observing:
             try:Gui.Selection.removeObserver(self)
             except Exception:pass
@@ -117,7 +118,8 @@ class TrimPanel(BasePanel):
         self.hidden={};self.parts=[];self.kept=[]
         self.source_label=QtWidgets.QLabel();self.source_label.setWordWrap(True)
         self.source_box=QtWidgets.QGroupBox("Surface to trim");sl=QtWidgets.QVBoxLayout(self.source_box)
-        sl.addWidget(self.source_label);_button(sl,"Use selected surface",self.pick_source);self.layout.addWidget(self.source_box)
+        sl.addWidget(self.source_label);self.source_button=QtWidgets.QPushButton("Use selected surface");sl.addWidget(self.source_button)
+        self.inputs.bind("source",self.source_button,self.register_source,"Select one surface or shell to trim.",multi=False);self.layout.addWidget(self.source_box)
         self.trim_box=QtWidgets.QGroupBox("Trimming tool");trim_layout=QtWidgets.QVBoxLayout(self.trim_box)
         self.mode=QtWidgets.QComboBox();self.mode.addItems(TRIM_TOOLS);self.mode.setCurrentText(str(obj.ToolType))
         form=QtWidgets.QFormLayout();form.addRow("Trimming tool",self.mode)
@@ -126,7 +128,8 @@ class TrimPanel(BasePanel):
         self.tool_group=QtWidgets.QWidget();tl=QtWidgets.QVBoxLayout(self.tool_group);tl.setContentsMargins(0,0,0,0)
         self.tool_label=QtWidgets.QLabel();self.tool_label.setWordWrap(True);tl.addWidget(self.tool_label)
         self.chain=QtWidgets.QCheckBox("Chain Selection");self.chain.setChecked(True);tl.addWidget(self.chain)
-        row=QtWidgets.QHBoxLayout();_button(row,"Use selection",self.pick_tools);_button(row,"Clear",self.clear_tools);tl.addLayout(row)
+        row=QtWidgets.QHBoxLayout();self.tools_button=QtWidgets.QPushButton("Use selection");row.addWidget(self.tools_button)
+        self.inputs.bind("tools",self.tools_button,self.register_tools,"Select trimming surfaces, datums or curves.");_button(row,"Clear",self.clear_tools);tl.addLayout(row)
         trim_layout.addWidget(self.tool_group)
         self.extend=QtWidgets.QCheckBox("Extend trimming tool");self.extend.setChecked(obj.Extend);trim_layout.addWidget(self.extend)
         self.direction=DirectionControls(self,trim_layout);self.layout.addWidget(self.trim_box)
@@ -155,29 +158,40 @@ class TrimPanel(BasePanel):
             if o.Name not in self.hidden:self.hidden[o.Name]=o.ViewObject.Visibility
             o.ViewObject.Visibility=False
 
-    def pick_source(self):
-        picks=[o for o,n in _picks(self.doc,self.obj) if _is_surface(o,n) and not o.Shape.Solids]
-        picks=list(dict.fromkeys(picks))
-        if len(picks)!=1:self.status.setText("Select one surface/shell to trim, not a solid.");return
-        self.restore_sources();self.obj.Source=picks[0];self.obj.KeepPoints=[];self.refresh()
+    def pick_source(self):self.inputs.request("source")
+
+    def register_source(self,entries):
+        picks=list(dict.fromkeys(o for o,n,_ in entries if _is_surface(o,n) and not o.Shape.Solids and not any(o==tool for tool,_ in self.obj.Tools)))
+        if len(picks)!=1 or picks[0]==self.obj.Source:return False
+        self.restore_sources();self.obj.Source=picks[0]
+        self.obj.Tools=[(o,names) for o,names in self.obj.Tools if o!=picks[0]]
+        self.obj.KeepPoints=[];self.refresh();return True
 
     def mode_changed(self,*_):
+        self.inputs.cancel()
         self.obj.Tools=[];self.obj.KeepPoints=[];self.refresh()
 
-    def pick_tools(self):
+    def pick_tools(self):self.inputs.request("tools")
+
+    def register_tools(self,entries):
         kind=self.mode.currentText();picks=[]
-        for o,n in _picks(self.doc,self.obj):
+        for o,n,_ in entries:
             if o==self.obj.Source:continue
             if kind=="Surface / Datum":
                 if is_datum_plane(o):picks.append((o,""))
                 elif _is_surface(o,n):picks.append((o,n))
-            elif _is_curve(o,n):
-                picks.extend((o,s) for s in connected_edge_names(o,n) if s) if self.chain.isChecked() and n.startswith("Edge") else picks.append((o,n))
-        if not picks:self.status.setText("Select the trimming tool first.");return
-        self.obj.Tools=normalize_refs(_group(picks));self.obj.KeepPoints=[];self.refresh()
+            elif kind in ("Sketch curves","Curves on surface") and _is_curve(o,n):
+                if self.chain.isChecked() and n.startswith("Edge"):
+                    picks.extend((o,s) for s in connected_edge_names(o,n) if s)
+                else:picks.append((o,n))
+        if not picks:return False
+        old=list(self.obj.Tools)
+        merged=normalize_refs(_group([(o,n) for o,names in old for n in (names or [""])]+picks))
+        if merged==old:return False
+        self.obj.Tools=merged;self.obj.KeepPoints=[];self.refresh();return True
 
     def clear_tools(self):
-        self.obj.Tools=[];self.obj.KeepPoints=[];self.refresh()
+        self.inputs.cancel("tools");self.obj.Tools=[];self.obj.KeepPoints=[];self.refresh()
 
     def clear_keep(self):
         self.obj.KeepPoints=[];self.kept=[];self.sync_regions()
@@ -273,28 +287,19 @@ class TrimPanel(BasePanel):
             self.restore_sources();self.sync_regions();self.status.setText(str(e))
 
     def setPreselection(self,docname,objname,subname,*_):
-        if self.mode.currentText() in ("Sketch curves","Curves on surface"):
+        if self.inputs.role=="tools" and self.mode.currentText() in ("Sketch curves","Curves on surface"):
             def resolver(o,n):return connected_edge_names(o,n) if _is_curve(o,n) else []
             self.overlay.hover_from(self,docname,objname,subname,resolver)
 
     def addSelection(self,docname,objname,subname,point):
         if self.finished or self.busy or docname!=self.doc.Name:return
+        if self.inputs.handle(docname,objname,subname,point):return
         if objname==self.obj.Name and subname.startswith("Face") and self.parts:
             try:
                 self.pick_region_point(App.Vector(point))
                 try:Gui.Selection.clearSelection()
                 except Exception:pass
             except Exception as e:self.status.setText(str(e))
-            return
-        if self.chain.isChecked() and self.mode.currentText() in ("Sketch curves","Curves on surface"):
-            source=self.doc.getObject(objname)
-            if not source:return
-            o,n=subobject_ref(source,subname)
-            if o==self.obj.Source or not _is_curve(o,n) or not n.startswith("Edge"):return
-            picks=[(o,s) for s in connected_edge_names(o,n)]
-            existing=flatten_refs(self.obj.Tools)
-            if all(p in existing for p in picks):return
-            self.obj.Tools=normalize_refs(_group(existing+picks));self.obj.KeepPoints=[];self.refresh()
 
     def accept(self):
         if not self.valid:return False
@@ -314,17 +319,18 @@ class TrimPanel(BasePanel):
 class ProjectionPanel(BasePanel):
     def __init__(self,obj):
         super().__init__(obj,"Projected Curve")
-        self.pick_role=None
         self.curves_label=QtWidgets.QLabel();self.curves_label.setWordWrap(True)
         self.targets_label=QtWidgets.QLabel();self.targets_label.setWordWrap(True)
         self.curves_box=QtWidgets.QGroupBox("Curves");cl=QtWidgets.QVBoxLayout(self.curves_box)
         cl.addWidget(self.curves_label)
         self.chain=QtWidgets.QCheckBox("Chain Selection");self.chain.setChecked(True);cl.addWidget(self.chain)
-        row=QtWidgets.QHBoxLayout();self.curves_button=_button(row,"Use selected curves",self.pick_curves);_button(row,"Clear",self.clear_curves);cl.addLayout(row)
+        row=QtWidgets.QHBoxLayout();self.curves_button=QtWidgets.QPushButton("Use selected curves");row.addWidget(self.curves_button)
+        self.inputs.bind("curves",self.curves_button,lambda e:self.register("curves",e),"Select curves.");_button(row,"Clear",self.clear_curves);cl.addLayout(row)
         self.layout.addWidget(self.curves_box)
         self.targets_box=QtWidgets.QGroupBox("Faces / bodies");tl=QtWidgets.QVBoxLayout(self.targets_box)
         tl.addWidget(self.targets_label)
-        row=QtWidgets.QHBoxLayout();self.targets_button=_button(row,"Use selected faces",self.pick_targets);_button(row,"Clear",self.clear_targets);tl.addLayout(row)
+        row=QtWidgets.QHBoxLayout();self.targets_button=QtWidgets.QPushButton("Use selected faces");row.addWidget(self.targets_button)
+        self.inputs.bind("targets",self.targets_button,lambda e:self.register("targets",e),"Select target faces or bodies.");_button(row,"Clear",self.clear_targets);tl.addLayout(row)
         self.layout.addWidget(self.targets_box)
         for button in (self.curves_button,self.targets_button):button.setCheckable(True)
         self.mode=QtWidgets.QComboBox();self.mode.addItems(PROJECTIONS);self.mode.setCurrentText(str(obj.Projection))
@@ -341,12 +347,10 @@ class ProjectionPanel(BasePanel):
         self.chain.toggled.connect(self.removePreselection)
         self.refresh();self.observe()
 
-    def _set_pick_role(self,role):
-        self.pick_role=role
-        for kind,button,label in (("curves",self.curves_button,"Use selected curves"),
-                                  ("targets",self.targets_button,"Use selected faces")):
-            button.setChecked(role==kind);button.setText("Selecting..." if role==kind else label)
-        self.removePreselection()
+    @property
+    def pick_role(self):return self.inputs.role
+
+    def _set_pick_role(self,role):self.inputs.set_role(role)
 
     def _input_picks(self,role,picks):
         refs=[]
@@ -367,32 +371,24 @@ class ProjectionPanel(BasePanel):
         setattr(self.obj,prop,merged);self.obj.UseKeepPoint=False
         return True
 
-    def _pick(self,role):
-        if self.pick_role==role:
-            self._set_pick_role(None);self.refresh();return
-        self._set_pick_role(None)
-        picks=self._input_picks(role,_picks(self.doc,self.obj))
-        # Preselected geometry registers immediately, but selections that
-        # are already registered do not prevent starting another pick.
-        if picks and self._merge_picks(role,picks):self.refresh();return
-        self._set_pick_role(role)
-        self.status.setText("Select curves" if role=="curves" else "Select target faces or bodies")
+    def register(self,role,entries):
+        picks=self._input_picks(role,pairs(entries))
+        if not picks or not self._merge_picks(role,picks):return False
+        self.refresh();return True
 
-    def pick_curves(self):self._pick("curves")
-    def pick_targets(self):self._pick("targets")
+    def pick_curves(self):self.inputs.request("curves")
+    def pick_targets(self):self.inputs.request("targets")
     def clear_curves(self):
-        self._set_pick_role(None);self.obj.Curves=[];self.obj.UseKeepPoint=False;self.refresh()
+        self.inputs.cancel("curves");self.obj.Curves=[];self.obj.UseKeepPoint=False;self.refresh()
     def clear_targets(self):
-        self._set_pick_role(None);self.obj.Targets=[];self.obj.UseKeepPoint=False;self.refresh()
+        self.inputs.cancel("targets");self.obj.Targets=[];self.obj.UseKeepPoint=False;self.refresh()
     def clear_keep(self):self.obj.UseKeepPoint=False;self.refresh()
-
-    def _ctrl_held(self):
-        return bool(QtWidgets.QApplication.keyboardModifiers() & QtCore.Qt.ControlModifier)
 
     def refresh(self,*_):
         self.obj.Projection=self.mode.currentText();along=self.mode.currentText()=="Along Direction"
         self.direction.update()
         self.obj.BothSides=self.both.isChecked();self.obj.Flip=self.flip.isChecked()
+        if not along:self.inputs.cancel("direction")
         self.direction.box.setVisible(along);self.both.setVisible(along);self.flip.setVisible(along and not self.both.isChecked());self.keep_box.setVisible(along)
         self.curves_label.setText(_refs_text(self.obj.Curves));self.targets_label.setText(_refs_text(self.obj.Targets))
         self.overlay.selected(flatten_refs(self.obj.Curves))
@@ -402,7 +398,6 @@ class ProjectionPanel(BasePanel):
         finally:self.busy=False
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         message="Projected curve ready — {} connected run(s).".format(len(self.obj.Shape.Wires)) if self.valid else self.obj.StatusMessage
-        if self.pick_role:message=("Select curves" if self.pick_role=="curves" else "Select target faces or bodies")+" — Ctrl-click to continue; click the button again to finish.\n"+message
         self.status.setText(message)
 
     def setPreselection(self,docname,objname,subname,*_):
@@ -412,23 +407,11 @@ class ProjectionPanel(BasePanel):
 
     def addSelection(self,docname,objname,subname,point):
         if self.finished or self.busy or docname!=self.doc.Name:return
-        if self.pick_role is None:
-            # Preserve the existing explicit output-run picking action, but
-            # do not add or change input curves/faces while idle.
-            if objname==self.obj.Name and subname.startswith("Edge") and self.mode.currentText()=="Along Direction" and self.valid:
-                self.obj.KeepPoint=App.Vector(point);self.obj.UseKeepPoint=True;self.refresh()
-                try:Gui.Selection.clearSelection()
-                except Exception:pass
-            return
-        source=self.doc.getObject(objname)
-        if not source:return
-        o,n=subobject_ref(source,subname)
-        if o==self.obj:return
-        picks=self._input_picks(self.pick_role,[(o,n)])
-        if not picks:return
-        self._merge_picks(self.pick_role,picks)
-        if not self._ctrl_held():self._set_pick_role(None)
-        self.refresh()
+        if self.inputs.handle(docname,objname,subname,point):return
+        if objname==self.obj.Name and subname.startswith("Edge") and self.mode.currentText()=="Along Direction" and self.valid:
+            self.obj.KeepPoint=App.Vector(point);self.obj.UseKeepPoint=True;self.refresh()
+            try:Gui.Selection.clearSelection()
+            except Exception:pass
 
 
 class TrimProjectView:
@@ -457,13 +440,10 @@ class TrimProjectCommand:
     def Activated(self):
         doc=App.ActiveDocument
         if not doc or Gui.Control.activeDialog():return
-        picks=_picks(doc,None);doc.openTransaction("Create "+self.kind)
+        doc.openTransaction("Create "+self.kind)
         try:
             if self.kind=="Trim Surface":
-                source=next((o for o,n in picks if _is_surface(o,n) and not o.Shape.Solids),None)
-                obj=create_trim(doc,source)
-                tools=[(o,"" if is_datum_plane(o) else n) for o,n in picks if o!=source and (is_datum_plane(o) or _is_surface(o,n))]
-                if tools:obj.Tools=normalize_refs(_group(tools))
+                obj=create_trim(doc)
             else:
                 # Inputs remain unregistered until the corresponding button
                 # is pressed, even if the user preselected geometry.

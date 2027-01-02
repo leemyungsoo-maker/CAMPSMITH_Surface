@@ -12,7 +12,7 @@ from .loft import profile_wire, normalize_refs, _world_shape
 from .end_conditions import unit, plane_normal, distance
 from .patch import _support, free_edge_indices, boundary_chain
 from .stitch import _inspect_shell
-from .trim_project import _direction
+from .trim_project import _direction, _planar
 
 V=App.Vector
 ANGLE_TOL=math.cos(math.radians(.1))
@@ -338,39 +338,84 @@ def _start_angle(obj,names,edges,n,axis,side):
     return ref
 
 
+def _directional_extrude(wire,axis,length):
+    for e in wire.Edges:
+        if isinstance(e.Curve,Part.Line) and abs(unit(e.tangentAt(e.FirstParameter)).dot(axis))>1-1e-12:
+            raise ValueError("Extrusion direction is parallel to a profile edge.")
+    shape=wire.extrude(axis*length)
+    if shape.isNull() or not shape.isValid() or shape.Solids or len(shape.Faces)!=len(wire.Edges):
+        raise ValueError("Direction does not create a valid open extrusion. Check for collapsed edges.")
+    try:shape.check(True)
+    except Exception as exc:raise ValueError("Directional extrusion has invalid or intersecting geometry.") from exc
+    translated=wire.copy();translated.translate(axis*length)
+    _verify_source(wire,shape,axis,False)
+    _verify_source(translated,shape,axis,False)
+    if wire.isClosed():
+        groups=Part.sortEdges([shape.Edges[i] for i in free_edge_indices(shape)])
+        if len(groups)!=2 or not all(Part.Wire(g).isClosed() for g in groups):
+            raise ValueError("Directional extrusion did not retain two closed boundary loops.")
+    return shape
+
+
 def build_extrude(profiles,length=10.,reverse=False,taper=0.,fillet_radius=0.,direction="Normal",direction_ref=None):
     """Return (open shape, geometry method, start-continuity information)."""
-    if len(profiles)!=1:raise ValueError("Select one sketch or one connected curve/edge profile.")
+    if len(profiles)!=1:raise ValueError("Select one face, sketch or connected curve/edge profile.")
     obj,names=profiles[0]
     if not obj:raise ValueError("The source profile was deleted.")
     length,taper,radius=map(float,(length,taper,fillet_radius))
     if not all(map(math.isfinite,(length,taper,radius))) or length<=0 or abs(taper)>=89 or radius<0:
         raise ValueError("Use positive length, taper between -89 and 89 degrees, and nonnegative radius.")
     if direction not in DIRECTIONS:raise ValueError("Unknown extrusion direction.")
+    # Face references belong to Extrude only; the loft/sweep profile
+    # parser deliberately continues to reject faces.
+    picked_face=None
+    subnames=[name for name in names if name]
+    if len(subnames)==1 and subnames[0].startswith("Face"):
+        picked_face=_world_shape(obj,subnames[0])
+    elif not subnames and len(obj.Shape.Faces)==1 and not obj.Shape.Solids:
+        picked_face=_world_shape(obj,"Face1")
+    elif any(name.startswith("Face") for name in subnames):
+        raise ValueError("Select one face, or one connected curve/edge profile, not both.")
+    if picked_face is not None:
+        if picked_face.ShapeType!="Face" or not picked_face.isValid():
+            raise ValueError("Select a valid surface face.")
+        if abs(taper)>1e-10 or radius:
+            raise ValueError("Face boundary extrusion requires zero taper and no start fillet. Select curve/edge profiles for taper.")
+        if direction=="Normal":
+            plane=_planar(picked_face)
+            if plane is None:
+                raise ValueError("A curved face has no single normal. Choose X, Y, Z or Selected direction.")
+            axis=plane[1]
+        else:axis=_direction(direction,direction_ref,profiles)
+        if reverse:axis=-axis
+        # True face boundaries only (also inner/hole loops). Suppress
+        # periodic seam and degenerated pole edges so they cannot create
+        # artificial walls. Do not cap or modify the input face.
+        edges=[picked_face.Edges[i] for i in free_edge_indices(picked_face)]
+        if not edges:raise ValueError("The face has no extrudable boundary edges.")
+        wires=[Part.Wire(group) for group in Part.sortEdges(edges)]
+        if any(not wire.isValid() or not wire.isClosed() for wire in wires):
+            raise ValueError("Face boundaries do not form separate closed loops; select the intended edges instead.")
+        results=[_directional_extrude(wire,axis,length) for wire in wires]
+        shape=results[0] if len(results)==1 else Part.Compound(results)
+        if not shape.isValid():raise ValueError("Face boundary extrusion produced invalid geometry.")
+        try:shape.check(True)
+        except Exception as exc:raise ValueError("Extruded face boundaries intersect or are invalid.") from exc
+        return shape,"Face boundary extrusion ("+direction+")","Open walls; no cap. G1 to source is not enforced."
     if direction!="Normal":
         if abs(taper)>1e-10 or radius:
             raise ValueError("Directional extrusion requires zero taper and no start fillet.")
         wire=profile_wire(obj,names)
         axis=_direction(direction,direction_ref,profiles)
         if reverse:axis=-axis
-        for e in wire.Edges:
-            if isinstance(e.Curve,Part.Line) and abs(unit(e.tangentAt(e.FirstParameter)).dot(axis))>1-1e-12:
-                raise ValueError("Extrusion direction is parallel to a profile edge.")
-        shape=wire.extrude(axis*length)
-        if shape.isNull() or not shape.isValid() or shape.Solids or len(shape.Faces)!=len(wire.Edges):
-            raise ValueError("Direction does not create a valid open extrusion. Check for collapsed edges.")
-        try:shape.check(True)
-        except Exception as exc:raise ValueError("Directional extrusion has invalid or intersecting geometry.") from exc
-        translated=wire.copy();translated.translate(axis*length)
-        _verify_source(wire,shape,axis,False)
-        _verify_source(translated,shape,axis,False)
-        if wire.isClosed():
-            groups=Part.sortEdges([shape.Edges[i] for i in free_edge_indices(shape)])
-            if len(groups)!=2 or not all(Part.Wire(g).isClosed() for g in groups):
-                raise ValueError("Directional extrusion did not retain two closed boundary loops.")
+        shape=_directional_extrude(wire,axis,length)
         return shape,"Directional extrusion ("+direction+")","G1 to source is not enforced" if obj.Shape.Faces else "Straight directional extrusion"
     if radius and abs(taper)<1e-8:raise ValueError("Start fillet requires a nonzero taper angle.")
-    wire=profile_wire(obj,names);n=_axis(wire,obj,names);axis=-n if reverse else n
+    wire=profile_wire(obj,names)
+    try:n=_axis(wire,obj,names)
+    except ValueError as exc:
+        raise ValueError("Normal needs a planar profile or support. For a nonplanar edge/curve choose X, Y, Z or Selected direction.") from exc
+    axis=-n if reverse else n
     theta=math.radians(taper)
     if abs(theta)<1e-10:
         shape=wire.extrude(axis*length)
@@ -452,7 +497,7 @@ def build_extrude(profiles,length=10.,reverse=False,taper=0.,fillet_radius=0.,di
 
 class SurfaceExtrude:
     def __init__(self,obj):
-        obj.addProperty("App::PropertyLinkSubList","Profile","Extrude","One sketch or connected curve/edge group.")
+        obj.addProperty("App::PropertyLinkSubList","Profile","Extrude","One face, sketch or connected curve/edge group.")
         obj.addProperty("App::PropertyLength","Length","Extrude","Axial distance from the original profile.")
         obj.Length=10.
         obj.addProperty("App::PropertyBool","Reversed","Extrude","Reverse extrusion direction.")

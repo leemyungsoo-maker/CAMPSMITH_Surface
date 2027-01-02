@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 import math,os,tempfile,unittest
-import FreeCAD as A,Part
+import FreeCAD as A,Part,Sketcher
 from campsmith_surface.sweep_revolve import create_sweep,create_revolve,make_sweep,make_revolve
 from campsmith_surface.edit import create_mirror
 from campsmith_surface.thickness_check import check_thickness
@@ -26,6 +26,101 @@ class MotionTests(unittest.TestCase):
         line=self.feature("Line",Part.makeLine(V(-2,0,0),V(2,0,0)))
         path2=self.feature("Path",Part.makeLine(V(),V(0,0,20)))
         s=make_sweep([(line,[])],[(path2,[])]);self.assertTrue(s.isValid());self.assertAlmostEqual(s.Area,80,places=5)
+    def test_offset_open_profiles(self):
+        straight=self.feature("StraightPath",Part.makeLine(V(),V(0,0,20)))
+        bend=self.feature("CurvedPath",Part.Arc(V(),V(0,5.857864376,14.142135624),V(0,20,20)).toShape())
+        sketch=self.doc.addObject("Sketcher::SketchObject","OffsetSketch")
+        sketch.addGeometry(Part.LineSegment(V(2,4,0),V(6,4,0)),False)
+        standalone=self.feature("OffsetEdge",Part.makeLine(V(2,4,0),V(6,4,0)))
+        arc=self.feature("OpenArc",Part.Arc(V(2,3,0),V(4,5,0),V(6,3,0)).toShape())
+        spline=Part.BSplineCurve();spline.interpolate([V(2,3,0),V(3,4,0),V(5,5,0),V(6,4,0)])
+        spline_obj=self.feature("OpenSpline",spline.toShape())
+        poly=self.feature("OpenU",Part.makePolygon([V(2,4,0),V(2,3,0),V(6,3,0),V(6,4,0)]))
+        self.doc.recompute()
+        for p in (sketch,standalone,arc,spline_obj,poly):
+            for path in (straight,bend):
+                for names in ([],["Edge1"]) if len(p.Shape.Edges)==1 else ([],):
+                    shape=make_sweep([(p,names)],[(path,[])])
+                    self.assertTrue(shape.isValid(),p.Name);self.assertFalse(shape.Solids)
+                    for e in p.Shape.Edges:
+                        self.assertLess(max(Part.Vertex(pt).distToShape(shape)[0] for pt in e.discretize(21)),1e-4)
+                    if path==straight:self.assertAlmostEqual(shape.Area,p.Shape.Length*20,places=4)
+        # The new inference must not accept a section at the wrong station.
+        bad=self.feature("WrongStart",Part.makeLine(V(2,4,5),V(6,4,5)))
+        with self.assertRaisesRegex(ValueError,"path start|start plane"):
+            make_sweep([(bad,[])],[(straight,[])])
+        sketch.Placement.Base=V(0,0,5);self.doc.recompute()
+        with self.assertRaisesRegex(ValueError,"start plane"):
+            make_sweep([(sketch,[])],[(straight,[])])
+
+    def test_variable_offset_open_sections(self):
+        straight=self.feature("Straight",Part.makeLine(V(),V(0,0,20)))
+        curve=Part.Arc(V(),V(0,5.857864376,14.142135624),V(0,20,20)).toShape()
+        bend=self.feature("Bend",curve)
+        for path in (straight,bend):
+            for use_sketch in (False,True):
+                refs=[]
+                spine=path.Shape.Edges[0];a,b=spine.FirstParameter,spine.LastParameter
+                for fraction,width in ((0,2),(.5,4),(1,3)):
+                    t=a+(b-a)*fraction
+                    plane=A.Placement(spine.valueAt(t),A.Rotation(V(0,0,1),spine.tangentAt(t)))
+                    if use_sketch:
+                        obj=self.doc.addObject("Sketcher::SketchObject","OpenSection")
+                        obj.addGeometry(Part.LineSegment(V(2,0,0),V(2+width,0,0)),False)
+                        obj.Placement=plane
+                    else:
+                        obj=self.feature("OpenSection",Part.makeLine(plane.multVec(V(2,0,0)),plane.multVec(V(2+width,0,0))))
+                    refs.append((obj,[]))
+                self.doc.recompute()
+                o=create_sweep(self.doc,refs,[(path,[])])
+                for reverse in (False,True):
+                    o.ReversePath=reverse;self.doc.recompute()
+                    self.assertEqual(o.StatusMessage,"OK",str((path.Name,use_sketch,reverse)))
+                    self.assertTrue(o.Shape.isValid());self.assertFalse(o.Shape.Solids)
+                    for obj,_ in refs:
+                        for pt in obj.Shape.Edges[0].discretize(21):
+                            self.assertLess(Part.Vertex(pt).distToShape(o.Shape)[0],1e-4)
+    def test_closed_rounded_path_relocates_to_open_profile(self):
+        # Rounded rectangle; sketch starts along the bottom edge while
+        # the two-arc profile is placed midway along the right edge.
+        k=3/math.sqrt(2)
+        pts=[V(-17,-10,0),V(17,-10,0),V(20,-7,0),V(20,7,0),V(17,10,0),V(-17,10,0),V(-20,7,0),V(-20,-7,0)]
+        mids=[V(17+k,-7-k,0),V(17+k,7+k,0),V(-17-k,7+k,0),V(-17-k,-7-k,0)]
+        path=self.doc.addObject("Sketcher::SketchObject","RoundedPath")
+        for i in range(4):
+            path.addGeometry(Part.LineSegment(pts[2*i],pts[2*i+1]),False)
+            path.addGeometry(Part.Arc(pts[2*i+1],mids[i],pts[(2*i+2)%8]),False)
+        profile=self.doc.addObject("Sketcher::SketchObject","OpenProfile")
+        profile.addGeometry(Part.Arc(V(0,0,0),V(2,.5,0),V(3,2,0)),False)
+        profile.addGeometry(Part.Arc(V(3,2,0),V(4,3.5,0),V(6,4,0)),False)
+        profile.Placement=A.Placement(V(20,0,0),A.Rotation(V(1,0,0),90))
+        self.doc.recompute()
+        original=path.Shape.copy()
+        o=create_sweep(self.doc,[(profile,["Edge1","Edge2"])],[(path,["Edge"+str(i) for i in (3,1,2,4,5,6,7,8)])])
+        for rev in (False,True):
+            o.ReversePath=rev;self.doc.recompute()
+            self.assertEqual(o.StatusMessage,"OK")
+            self.assertTrue(o.Shape.isValid());self.assertFalse(o.Shape.Solids)
+            o.Shape.check(True)
+            self.assertEqual(len(path.Shape.Edges),8)
+            self.assertAlmostEqual(path.Shape.Length,original.Length,places=7)
+            for e in profile.Shape.Edges:
+                self.assertLess(max(Part.Vertex(p).distToShape(o.Shape)[0] for p in e.discretize(31)),1e-4)
+            from campsmith_surface.patch import free_edge_indices
+            groups=Part.sortEdges([o.Shape.Edges[i] for i in free_edge_indices(o.Shape)])
+            self.assertEqual(len(groups),2)
+            self.assertTrue(all(Part.Wire(g).isClosed() for g in groups))
+
+    def test_closed_circle_seam_relocation(self):
+        path=self.feature("CircularPath",Part.makeCircle(20))
+        profile=self.feature("OpenArc",Part.Arc(V(0,20,0),V(0,22,1),V(0,23,3)).toShape())
+        o=create_sweep(self.doc,[(profile,[])],[(path,[])])
+        for rev in (False,True):
+            o.ReversePath=rev;self.doc.recompute()
+            self.assertEqual(o.StatusMessage,"OK");self.assertTrue(o.Shape.isValid())
+            self.assertFalse(o.Shape.Solids);self.assertEqual(len(path.Shape.Edges),1)
+            self.assertLess(max(Part.Vertex(p).distToShape(o.Shape)[0] for p in profile.Shape.Edges[0].discretize(31)),1e-4)
+
     def test_parallel_guide_reverse_and_reload(self):
         p=self.feature("Profile",Part.makeCircle(5))
         l=self.feature("Path",Part.makeLine(V(),V(0,0,20)))

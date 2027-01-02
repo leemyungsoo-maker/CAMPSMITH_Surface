@@ -3,6 +3,7 @@
 import FreeCAD as App
 import FreeCADGui as Gui
 from .gui import QtWidgets, subobject_ref
+from .input_selection import InputSelection,recompute_preview
 from . import icon_path
 from .blend import (CONTINUITY, create_blend, resolve_edge, edge_point,
                     default_parameters)
@@ -88,7 +89,7 @@ class BlendEndControls:
         self.pick=QtWidgets.QPushButton("Pick curve")
         clear=QtWidgets.QPushButton("Clear")
         line.addWidget(self.pick);line.addWidget(clear);grid.addRow(line)
-        self.pick.clicked.connect(lambda:panel.arm(index))
+        panel.inputs.bind(index,self.pick,lambda e:panel.register(index,e),"Click near the intended endpoint of Curve {}.".format(index+1),multi=False)
         clear.clicked.connect(lambda:panel.clear(index))
         self.parameter=QtWidgets.QDoubleSpinBox()
         self.parameter.setDecimals(3);self.parameter.setRange(0,1);self.parameter.setSingleStep(0.05)
@@ -131,7 +132,8 @@ class BlendEndControls:
 class BlendPanel:
     def __init__(self,obj):
         self.obj,self.doc=obj,obj.Document
-        self.finished=False;self.armed=None;self.observing=False
+        self.finished=False;self.observing=False
+        self.inputs=InputSelection(self,self.pick_role_changed)
         self.form=QtWidgets.QWidget();self.form.setWindowTitle("Blend Curve")
         layout=QtWidgets.QVBoxLayout(self.form)
         self.hint=QtWidgets.QLabel("Pick near the end of each curve in the 3D view.")
@@ -143,37 +145,43 @@ class BlendPanel:
             Gui.Selection.addObserver(self);self.observing=True
         except Exception:
             pass
-        self.armed=next((i for i,c in enumerate(self.ends) if not c.ref),None)
         self.refresh()
 
     def getStandardButtons(self):
         buttons=QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel
         return int(getattr(buttons,"value",buttons))
 
-    def arm(self,index):
-        self.armed=index
-        Gui.Selection.clearSelection()
-        self.hint.setText("Click near the intended endpoint of Curve {}.".format(index+1))
+    @property
+    def armed(self):return self.inputs.role
+
+    def pick_role_changed(self,role):
+        if role is not None:self.hint.setText("Click near the intended endpoint of Curve {}.".format(role+1))
+        else:self.hint.setText("Adjust continuity, magnitude or position; pick again to replace an edge.")
+
+    def arm(self,index):self.inputs.request(index)
 
     def clear(self,index):
-        self.ends[index].ref=None
-        self.armed=index;self.refresh()
+        self.inputs.cancel(index);self.ends[index].ref=None;self.refresh()
+
+    def register(self,index,entries):
+        refs=[]
+        for obj,sub,point in entries:
+            ref=edge_ref(obj,sub)
+            if ref:refs.append((ref,point))
+        if len(refs)!=1:return False
+        ref,point=refs[0];end=self.ends[index]
+        try:p=App.Vector(*point) if point is not None and not hasattr(point,"Length") else point
+        except Exception:p=None
+        param=picked_parameter(ref,p,1.0 if index==0 else 0.0)
+        other=self.ends[1-index]
+        if ref==other.ref and abs(other.parameter.value()-param)<1e-9:return False
+        if end.ref==ref and abs(end.parameter.value()-param)<1e-9:return False
+        end.ref=ref
+        end.parameter.blockSignals(True);end.parameter.setValue(param);end.parameter.blockSignals(False)
+        self.refresh();return True
 
     def addSelection(self,docname,objname,subname,point):
-        if self.armed is None or self.finished or docname!=self.doc.Name:return
-        source=self.doc.getObject(objname)
-        if not source or source==self.obj:return
-        ref=edge_ref(source,subname)
-        if not ref:return
-        index=self.armed;end=self.ends[index];end.ref=ref
-        try:
-            p=App.Vector(*point) if not hasattr(point,"Length") else point
-        except Exception:
-            p=None
-        param=picked_parameter(ref,p,1.0 if index==0 else 0.0)
-        end.parameter.blockSignals(True);end.parameter.setValue(param);end.parameter.blockSignals(False)
-        self.armed=next((i for i,c in enumerate(self.ends) if not c.ref),None)
-        self.refresh()
+        self.inputs.handle(docname,objname,subname,point)
 
     def refresh(self,*_):
         if any(end.continuity.currentIndex()>=2 for end in self.ends):
@@ -181,7 +189,7 @@ class BlendPanel:
             self.status.setText("Legacy G2/G3 is temporarily disabled. Choose G0/G1 at both ends to edit, or Cancel to preserve the saved settings.")
             return
         for end in self.ends:end.write()
-        self.doc.recompute()
+        recompute_preview(self,all(end.ref for end in self.ends),"Select the two blend curves.")
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         self.status.setText("Preview ready — length {:.3f} mm".format(self.obj.Shape.Length) if self.valid else self.obj.StatusMessage)
         self.markers.update([(end.ref,end.parameter.value()) for end in self.ends])
@@ -189,6 +197,7 @@ class BlendPanel:
         else:self.hint.setText("Adjust continuity, magnitude or position; pick again to replace an edge.")
 
     def cleanup(self):
+        self.inputs.cancel()
         if self.observing:
             try:Gui.Selection.removeObserver(self)
             except Exception:pass
@@ -231,17 +240,9 @@ class BlendCommand:
     def Activated(self):
         doc=App.ActiveDocument
         if not doc or Gui.Control.activeDialog():return
-        refs=selected_edges(doc)
-        a,b=(refs[:2]+[(None,None)]*2)[:2]
-        u,v=1.0,0.0
-        try:
-            if a[0] and b[0]:u,v=default_parameters(a[0],b[0],a[1],b[1])
-            elif a[0]:u=picked_parameter(a[0],a[1],u)
-        except Exception as exc:
-            App.Console.PrintError("Campsmith Blend Curve: {}\n".format(exc));return
         doc.openTransaction("Create Blend Curve")
         try:
-            obj=create_blend(doc,a[0],b[0],u,v)
+            obj=create_blend(doc)
             BlendViewProvider(obj.ViewObject)
             Gui.Control.showDialog(BlendPanel(obj))
         except Exception as exc:

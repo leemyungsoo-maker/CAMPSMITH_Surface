@@ -7,6 +7,7 @@ from .loft import normalize_refs, profile_edge_names, connected_edge_names
 from .sweep_revolve import (ORIENTATIONS,TRANSITIONS,GUIDE_MODES,AXES,create_sweep,create_revolve,axis_from_ref,sweep_sections)
 from . import SURFACE_COLOR,SURFACE_LINE_COLOR,icon_path
 from .selection_preview import ChainOverlay, flatten_refs
+from .input_selection import InputSelection,recompute_preview
 
 
 class SurfaceMotionPanel:
@@ -17,7 +18,8 @@ class SurfaceMotionPanel:
         layout=QtWidgets.QVBoxLayout(self.form)
         self.refs={name:[(o,[n for n in names if n]) for o,names in getattr(obj,name)] for name in (("Profile","Path","Guide") if kind=="Sweep" else ("Profile",))}
         self.lists={};self.target="Profile"
-        self.overlay=ChainOverlay()
+        self.overlay=ChainOverlay();self.inputs=InputSelection(self,lambda _:self.clear_hover())
+        self.pick_buttons={}
         self.chain=QtWidgets.QCheckBox("Chain Selection");self.chain.setChecked(chain_preference());layout.addWidget(self.chain)
         for name in self.refs:
             box=QtWidgets.QGroupBox("Profiles" if kind=="Sweep" and name=="Profile" else name+(" (optional)" if name=="Guide" else ""))
@@ -25,7 +27,8 @@ class SurfaceMotionPanel:
             listing.itemSelectionChanged.connect(lambda n=name:self.set_target(n))
             group.addWidget(listing);self.lists[name]=listing
             row=QtWidgets.QHBoxLayout()
-            add=QtWidgets.QPushButton("Use selected "+name.lower());add.clicked.connect(lambda _,n=name:self.pick(n));row.addWidget(add)
+            add=QtWidgets.QPushButton("Use selected "+name.lower());row.addWidget(add);self.pick_buttons[name]=add
+            self.inputs.bind(name,add,lambda e,n=name:self.register(n,e),"Select "+name.lower()+" curves.",batch=not (kind=="Sweep" and name=="Profile"))
             if kind=="Sweep" and name=="Profile":
                 remove=QtWidgets.QPushButton("Remove");remove.clicked.connect(self.remove_profiles);row.addWidget(remove)
                 listing.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
@@ -42,14 +45,15 @@ class SurfaceMotionPanel:
         else:
             self.axis=self.combo(grid,"Axis",AXES,str(obj.Axis))
             self.axis_label=QtWidgets.QLabel();self.axis_label.setWordWrap(True);grid.addRow("Reference",self.axis_label)
-            pick=QtWidgets.QPushButton("Use selected straight edge or datum axis");pick.clicked.connect(self.pick_axis);layout.addWidget(pick)
+            pick=QtWidgets.QPushButton("Use selected straight edge or datum axis");layout.addWidget(pick)
+            self.inputs.bind("axis",pick,self.register_axis,"Select one straight edge or datum axis.",multi=False)
             self.angle=QtWidgets.QDoubleSpinBox();self.angle.setDecimals(3);self.angle.setRange(.001,360.);self.angle.setSuffix("°");self.angle.setValue(obj.Angle.Value);grid.addRow("Angle",self.angle)
             self.reverse=QtWidgets.QCheckBox("Reverse direction");self.reverse.setChecked(obj.Reversed);grid.addRow(self.reverse)
             self.symmetric=QtWidgets.QCheckBox("Symmetric angle");self.symmetric.setChecked(obj.Symmetric);grid.addRow(self.symmetric)
             self.angle.valueChanged.connect(self.refresh);self.reverse.toggled.connect(self.refresh);self.symmetric.toggled.connect(self.angle_mode_changed)
             self.angle.blockSignals(True);self.angle.setMaximum(180. if obj.Symmetric else 360.);self.angle.blockSignals(False)
             self.angle.setToolTip("When symmetric, this is the angle on each side.")
-        hint=QtWidgets.QLabel("Select one or more profile sections, then one connected path and optional guide. One section must be at the path start." if kind=="Sweep" else "Rotate the profile about a standard axis, line edge, or datum axis. Creates surfaces, not caps.")
+        hint=QtWidgets.QLabel("Select open or closed profile(s), one connected path, and optional guide. For an open path, one profile must be at its start. A single profile on a closed path defines its start automatically." if kind=="Sweep" else "Rotate the profile about a standard axis, line edge, or datum axis. Creates surfaces, not caps.")
         hint.setWordWrap(True);layout.addWidget(hint)
         self.status=QtWidgets.QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.chain.toggled.connect(self.clear_hover)
@@ -70,21 +74,28 @@ class SurfaceMotionPanel:
     def resolver(self,obj,sub):
         return profile_edge_names(obj,sub) if self.target=="Profile" else connected_edge_names(obj,sub)
 
-    def pick(self,name):
+    def pick(self,name):self.inputs.request(name)
+
+    def register(self,name,entries):
         self.target=name
-        refs=selected_profiles(self.doc,self.obj,self.chain.isChecked(),self.resolver)
-        if not refs:self.status.setText("Select a connected "+name.lower()+".");return
-        if self.kind=="Sweep" and name=="Profile":
-            self.append_profiles(refs)
-        else:self.refs[name]=refs;self.sync();self.refresh()
+        refs=selected_profiles(self.doc,self.obj,self.chain.isChecked(),self.resolver,entries=entries)
+        if not refs:return False
+        # Sections, path and guide cannot accidentally reuse the same edges.
+        other=[r for key,group in self.refs.items() if key!=name for r in group]
+        if any(r in flatten_refs(other) for r in flatten_refs(refs)):return False
+        if self.kind=="Sweep" and name=="Profile":return self.append_profiles(refs)
+        if refs==self.refs[name]:return False
+        self.refs[name]=refs;self.sync();self.refresh();return True
 
     def append_profiles(self,refs):
+        old=normalize_refs(self.refs["Profile"])
         for obj,names in refs:
             existing=next((row for row in self.refs["Profile"] if row[0]==obj),None)
             if existing is None:self.refs["Profile"].append((obj,list(names)))
             elif not names:existing[1][:]=[]
             elif existing[1]:existing[1].extend(n for n in names if n not in existing[1])
-        self.sync();self.refresh()
+        if normalize_refs(self.refs["Profile"])==old:return False
+        self.sync();self.refresh();return True
 
     def remove_profiles(self):
         self.target="Profile"
@@ -93,19 +104,17 @@ class SurfaceMotionPanel:
         self.sync();self.refresh()
 
     def clear(self,name):
-        self.target=name;self.refs[name]=[];self.sync();self.refresh()
+        self.inputs.cancel(name);self.target=name;self.refs[name]=[];self.sync();self.refresh()
 
-    def pick_axis(self):
+    def pick_axis(self):self.inputs.request("axis")
+
+    def register_axis(self,entries):
         refs=[]
-        for sel in Gui.Selection.getSelectionEx():
-            if not sel.Object or sel.Object.Document!=self.doc:continue
-            for sub in sel.SubElementNames or [""]:
-                o,n=subobject_ref(sel.Object,sub)
-                if o==self.obj:continue
-                try:axis_from_ref((o,[n]));refs.append((o,[n]))
-                except Exception:pass
-        if len(refs)!=1:self.status.setText("Select one straight edge or datum axis.");return
-        self.obj.AxisReference=refs[0];self.axis.setCurrentText("Selected axis");self.refresh()
+        for o,n,_ in entries:
+            try:axis_from_ref((o,[n]));refs.append((o,[n]))
+            except Exception:pass
+        if len(refs)!=1 or (refs[0]==self.obj.AxisReference and self.axis.currentText()=="Selected axis"):return False
+        self.obj.AxisReference=refs[0];self.axis.setCurrentText("Selected axis");self.refresh();return True
 
     def sync(self):
         for name,refs in self.refs.items():
@@ -124,7 +133,9 @@ class SurfaceMotionPanel:
             ref=self.obj.AxisReference
             self.axis_label.setText(ref[0].Label+(" / "+", ".join(n for n in ref[1] if n) if any(ref[1]) else "") if ref and ref[0] else "None")
         self.overlay.selected(flatten_refs([r for group in self.refs.values() for r in group]))
-        self.doc.recompute()
+        if self.kind=="Sweep":ready=bool(self.refs["Profile"] and self.refs["Path"]);message="Select profiles and a path."
+        else:ready=bool(self.refs["Profile"]) and (self.axis.currentText()!="Selected axis" or bool(self.obj.AxisReference));message="Select profile and, if needed, an axis."
+        recompute_preview(self,ready,message)
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         if self.valid:
             prefix="{} profile(s) — ".format(len(sweep_sections(self.refs["Profile"]))) if self.kind=="Sweep" else ""
@@ -132,23 +143,20 @@ class SurfaceMotionPanel:
         else:self.status.setText(self.obj.StatusMessage)
 
     def setPreselection(self,docname,objname,subname,*_):
-        self.overlay.hover_from(self,docname,objname,subname,self.resolver)
+        if self.inputs.role in self.refs:
+            self.target=self.inputs.role
+            self.overlay.hover_from(self,docname,objname,subname,self.resolver)
+        else:self.clear_hover()
     def removePreselection(self,*_):self.clear_hover()
     def clear_hover(self,*_):self.overlay.hover([])
 
-    def addSelection(self,*_):self.pending_selection()
-    def removeSelection(self,*_):self.pending_selection()
-    def clearSelection(self,*_):self.pending_selection()
-    def pending_selection(self):
-        if self.finished:return
-        accepted=flatten_refs([r for group in self.refs.values() for r in group])
-        pending=flatten_refs(selected_profiles(self.doc,self.obj,True,self.resolver)) if self.chain.isChecked() else []
-        self.overlay.selected(accepted+[r for r in pending if r not in accepted])
+    def addSelection(self,docname,objname,subname,point):
+        self.inputs.handle(docname,objname,subname,point)
 
     def getStandardButtons(self):
         b=QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel;return int(getattr(b,"value",b))
     def cleanup(self):
-        self.overlay.close()
+        self.inputs.cancel();self.overlay.close()
         if self.observing:
             try:Gui.Selection.removeObserver(self)
             except Exception:pass
@@ -188,11 +196,7 @@ class MotionCommand:
         if not doc or Gui.Control.activeDialog():return
         doc.openTransaction("Create Surface "+self.kind)
         try:
-            refs=selected_profiles(doc,chain=chain_preference())
-            # Multiple preselected sections belong to Profiles. Path and
-            # Guide are assigned explicitly in the task panel, so they
-            # cannot be mistaken for additional section sketches.
-            obj=create_sweep(doc,refs) if self.kind=="Sweep" else create_revolve(doc,refs)
+            obj=create_sweep(doc) if self.kind=="Sweep" else create_revolve(doc)
             MotionViewProvider(obj.ViewObject,self.kind);Gui.Control.showDialog(SurfaceMotionPanel(obj,self.kind))
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith "+self.kind+": "+str(exc)+"\n")

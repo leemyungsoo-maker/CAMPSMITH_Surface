@@ -2,7 +2,9 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.13.1 — higher-resolution Reflection and Zebra inspection (2048×2048 default maps, custom PNG/JPG maps up to 4096×4096, optional fine display mesh). Modeling commands remain unchanged.
+Version 0.14.0 — Exact Wrap Curve for cylindrical and normal straight-extruded surfaces, independently selectable Loft sections on the same source object, unified input selection, B-spline trimming and face/edge extrusion improvements, closed-path Sweep improvements, independent Offset and Thickness panels, separate Geometry Check and Copy actions, and refreshed command icons.
+
+Previous 0.13.1 — higher-resolution Reflection and Zebra inspection (2048×2048 default maps, custom PNG/JPG maps up to 4096×4096, optional fine display mesh). Modeling commands remain unchanged.
 
 Version 0.13.0 — directional extrusion of planar and nonplanar curves and surface edges, including trimmed/projected free boundaries; multiple independent projection curves and sketches, automatic sketch-normal direction fallback, and explicitly armed projection selection with separate curve/surface UI groups, a kept-regions-only Trim Surface preview, Unstitch for independently editable source-linked regions or faces, variable-section Surface Sweep, automatic-radius Full Round Fillet, Geometry Check & Copy, and Reflection / Zebra View.
 
@@ -17,16 +19,47 @@ Alternatively, download the ZIP from GitHub and extract the workbench folder int
 the campsmith_surface directory immediately inside that folder. Restart FreeCAD
 and select **Campsmith Surface** from the workbench selector.
 
+## Unified input selection
+
+The task panels for Trim Surface, Projected Curve, Loft, Extrude, Sweep,
+Revolve, Boundary Surface, Patch, Stitch, Unstitch, Blend Curve, Mirror and
+Fillet now use the same explicit input-selection controls.
+
+- Open the command with all input buttons idle. Select suitable objects,
+  edges, or faces in the viewport/tree first and click the relevant button
+  to register them immediately; or click the button first to enter
+  **Selecting...**, then pick the input.
+- A normal successful click returns the button to its original label.
+  Hold Ctrl while selecting to keep multi-input roles armed; click the
+  active button again to finish. Selecting another input button cancels
+  the previous role. Invalid or already registered inputs do not create
+  duplicates or change another role.
+- Multi-input lists append; single references (e.g. a direction, mirror
+  plane, trim source, blend endpoint or one rail) are replaced. A rail,
+  path or guide is one connected chain, which may have multiple edges.
+  Only one input role is active at a time. Chain Selection expands picks
+  and preserves the corresponding chain preview while that role is armed.
+  The temporary result is unpickable during input selection so it does
+  not intercept picks of overlapping source geometry; idle restores it.
+- Trim keeps its separate region preview/list, and Projected Curve keeps
+  its output-run Keep Point selection. Those output selections are active
+  while input buttons are idle. Fillet keeps the source visible while
+  its edge picker is armed; Clear edges starts a new selection.
+- Geometry Check & Copy checks a preselected object immediately without
+  copying, and offers a source picker when no suitable source is selected.
+  Check can be repeated and Copy is an explicit separate action.
+  FreeCAD Create Sketch retains its native UI.
+
 ## Create Sketch
 
-Use **Create Sketch** in the Campsmith Surface toolbar. It runs FreeCAD’s native Part Design New Sketch command, including its
+Use **Create Sketch** in the Campsmith Surface toolbar. It uses the native Part Design New Sketch icon and runs FreeCAD’s native Part Design New Sketch command, including its
 plane/attachment workflow. FreeCAD controls the actual dialog for the installed version.
 
 ## Loft
 
 1. Create two or more sketches or wire objects on separate planes.
 2. Select them in the order the surface should pass through them (Ctrl-click).
-3. In Campsmith Surface, click **Loft**.
+3. In Campsmith Surface, click **Loft**, then **Add selection** to register the profiles.
 4. Add or remove profiles, change their order, or choose Ruled surface.
    The profile list and transient numbers in the 3D view match the Span Type table;
    numbers update on reordering and disappear when the task panel closes.
@@ -36,7 +69,12 @@ plane/attachment workflow. FreeCAD controls the actual dialog for the installed 
 
 Closed planar profiles and open wire profiles are supported, but cannot be
 mixed in one operation. Each profile must be one connected wire; select edges
-from one source object for a section. Use a different source object per section.
+from one source object for a section. Disconnected edges of the same source
+can be registered as distinct sections, including the two open ends of a
+Surface Sweep. Turn Chain Selection off, register each end in order, then
+set Start and End to Tangent to Face when a smooth bridge is needed. An
+exact extrusion is used for compatible translated ends with matching
+tangent fields; other cases use the existing Loft solver.
 Closed loft joins the final section back to the first; it needs at least three
 sections. The input curves remain visible and can be hidden manually.
 
@@ -45,8 +83,8 @@ sections. The input curves remain visible and can be hidden manually.
 On by default. In the 3D view, click one edge of a sketch or wire; all
 edges connected to the picked edge at their endpoints are used for the
 profile. Disconnected loops in the same sketch are not included. With the
-task panel open, clicking a new edge adds its connected profile directly.
-With Chain Selection off, select individual edges and click Add selection.
+task panel open, click Add selection to arm picking, then click an edge to add its connected profile.
+With Chain Selection off, select individual edges and click Add selection, or Ctrl-click while armed.
 The preference applies to new picks; existing profiles are not retroactively
 changed. Clicking a naked edge of an existing surface selects only its
 connected free-boundary loop, just as in Patch. Internal edges are not expanded
@@ -59,9 +97,9 @@ curves must be followed. Rail curves are optional; with both rails empty,
 the existing Loft and its Start/End conditions work unchanged.
 
 1. Add exactly **two open profiles** in the usual Profiles list.
-2. In **Rail Curves**, choose **Rail 1** as the selection target. Click an
-   edge with Chain Selection enabled, or turn Chain Selection off, select
-   one or more connected edges, then click **Use selection**.
+2. In **Rail Curves**, click **Use selected Rail 1**, then select an edge
+   with Chain Selection enabled, or select the connected edges first and
+   click the button. Rail 2 has its own selection button.
 3. Repeat with **Rail 2**. Rails can be sketch curves, independent curves
    or actual surface edges. Two different edges of the same surface object
    are supported. Each rail begins at a different endpoint of the first
@@ -146,7 +184,7 @@ or ambiguous real surface is not silently replaced with a sketch plane.
 
 ### Continuing an existing Loft
 
-1. Enable Chain Selection and click one naked edge of the previous Loft.
+1. Enable Chain Selection, click Add selection, then click one naked edge of the previous Loft.
 2. Select the next section profiles and set the Span Types.
 3. Set Start (or End) Condition to **Tangent to Face** with Automatic support.
 4. Stitch both Loft features and the two remaining end patches. Apply Thickness.
@@ -180,16 +218,22 @@ the source faces with OCCT general fuse, uses the split history to keep only
 source-face fragments, and groups them across shared edges away from the
 cutting tool. It does not invoke the stock FreeCAD trim command.
 
-1. Select a surface or shell (not a solid) and run **Trim Surface**.
+1. Run **Trim Surface** and register a surface or shell (not a solid) using **Use selected surface**.
 2. Choose the trimming tool:
    - **Surface / Datum**: pick another surface, face, solid's faces or a
-     Datum Plane (including a Body's origin planes), then Use selection.
+     Datum Plane (including a Body's origin planes) using **Use selection**.
    - **XY / XZ / YZ**: built-in world-coordinate planes. Plane offset moves
      the cutting plane in its normal direction (mm).
    - **Sketch curves**: sweep an open or closed curve chain both ways along
      the sketch normal or a selected direction.
    - **Curves on surface**: cut directly with a curve that lies on the
-     source, including the output of Projected Curve.
+     source, including the output of Projected Curve. Smooth B-splines
+     projected onto curved NURBS faces are supported; if the section
+     solver returns a dense C0 approximation, projection retries with
+     the smooth parallel-projection algorithm, checking the source and
+     target tolerance and complete run coverage. For pre-update projects,
+     open the Projected Curve for editing and recompute it, then verify
+     the trimming edge references.
 3. Enable **Extend trimming tool** (default) to extend planar and supported
    analytic cylindrical/conical/spherical cutting faces, or lengthen open
    curves toward the source boundaries.
@@ -251,10 +295,38 @@ MitCad's open-source implementation; they are not a binary port or a
 guarantee of identical results for every geometry. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+## Wrap Curve
+
+Use **Wrap Curve** in the Create Curve toolbar to map planar artwork onto
+a developable face without the foreshortening of directional projection.
+
+1. Register one or more coplanar sketch curves with **Use selected curves**.
+2. Register one cylindrical or normal straight-extruded face with
+   **Use selected face**. Input selection works in either order.
+3. The center of the artwork is mapped to the face's parameter center by
+   default. Use **Pick anchor on face** to place it elsewhere.
+4. Set the horizontal (intrinsic arc-length) and vertical (axial) offsets,
+   rotation in the original artwork plane, or horizontal flip.
+5. Inspect the preview and reported maximum edge-length error, then click OK.
+
+Full and partial cylinders, and developable straight extrusions of arcs,
+ellipses and smooth planar splines are supported. Full periodic surfaces
+permit wrapping across the seam. The output is an editable, source-linked
+3D curve feature suitable for on-surface trimming. Closed curves may be
+split into connected arcs to improve downstream trimming.
+
+The cylinder mapping uses the analytic development; other supported
+extrusions use arc-length inversion and adaptive curve fitting. The
+result is checked at sampled points for placement on the bounded face,
+and each input edge is checked against a 0.001 mm length tolerance.
+Inputs exceeding the face, length tolerance, or supported surface types
+are rejected. Cones, general doubly curved Boundary Surfaces and
+approximate freeform wrapping are not supported in this version.
+
 ## Blend Curve
 
-Click **Blend Curve** and pick two edges near the intended endpoints,
-or Ctrl-select the edges before running the command. Each connection has
+Click **Blend Curve** and register the two edges individually with the
+corresponding **Pick curve** buttons, choosing near the intended endpoints. Each connection has
 its own settings:
 
 - Position (0–1) along the edge, plus Other endpoint shortcut.
@@ -272,7 +344,7 @@ Loft interpolates between section profiles (with an optional two-rail mode). Swe
 
 ## Patch
 
-1. Click **Patch** and select one closed boundary (or preselect its edges).
+1. Click **Patch**, then **Add selection** to pick one closed boundary (or preselect its edges and click Add selection).
 2. With Chain Selection on, clicking a naked shell edge selects only its
    connected free-boundary loop, not the other end or internal seams.
 3. Choose **G0** or **G1** and inspect the
@@ -292,12 +364,12 @@ Loft interpolates between section profiles (with an optional two-rail mode). Swe
    Patch generates one solid when the shell is closed. Join hides the source
    on acceptance but retains its parametric reference.
 5. Double-click the feature to edit. Select both cap faces of the closed solid
-   and run Thickness (native Part command) to create an open-ended hollow solid.
+   and run CAMPSMITH Thickness to create an open-ended hollow solid.
 
 ## Stitch
 
-Select two or more existing surface or shell objects in the tree (Ctrl-click)
-or click their faces in the 3D view, then run **Stitch**. Each pick represents
+Open **Stitch** and register two or more surface or shell objects using Add selection.
+Select the objects first (Ctrl-click) or arm the button and click their faces. Each pick represents
 the **entire source object**, including every face of a Loft. For example,
 select a Surface Loft and two independent Surface Patch features.
 
@@ -314,7 +386,7 @@ select a Surface Loft and two independent Surface Patch features.
   parametric references; double-click Stitch to edit or recompute after a
   source changes. No source surfaces are deleted or moved.
 - For Thickness, select both cap faces of the resulting solid and use the
-  native Part **Thickness** command available in Edit Surface. Stitch is a topological operation, not
+  CAMPSMITH **Thickness** command available in Edit Surface. Stitch is a topological operation, not
   a G1/G2 surface-blending or arbitrary gap-filling tool.
 
 ### Check Thickness
@@ -349,8 +421,13 @@ Select a compound, shell or solid, then click **Unstitch** beside Stitch.
 
 ## Extrude
 
-Select a sketch, standalone wire, or connected edges of an existing
-surface, then click **Extrude**. In **Normal** mode Chain Selection expands only
+Select a sketch, standalone wire, connected edges, or a single face of an
+existing surface, then click **Extrude** and Add selection. Direct face
+selection extrudes the face's true boundary loops (including holes;
+excluding periodic seams) into open walls without caps. For a nonplanar
+face use X/Y/Z or Selected direction; Normal works for planar faces.
+Taper and start fillet require a curve/edge profile rather than direct
+face selection. In **Normal** mode Chain Selection expands only
 connected edges on the picked profile plane (and only free boundary edges
 of a surface). An open curved end of a surface selects that planar end,
 not its longitudinal edges or the opposite end. Closed planar slot loops
@@ -428,13 +505,12 @@ Legacy G2 rows can explicitly change to G0 before editing. G1 on a curve constra
 against a virtual extrusion normal to the curve plane; the support is not a
 document feature. Select G0 to reset.
 The separate **Internal Curves** group has its own Add selection, Remove,
-Clear and Chain Selection controls. With its Chain Selection on, hovering
-over a guide previews its endpoint-connected chain, and clicking adds that
-chain to Internal Curves. Chains stay in the selected source object and
-stop at branches; crossing guides are selected separately. Only one
-automatic pick destination (Boundary or Internal Curves) can be active.
-Both modes start off; automatic internal picks never remove existing
-boundary curves. Selected internal edges remain highlighted until the
+Clear and Chain Selection controls. When its Add selection button is armed
+and Chain Selection is on, hovering over a guide previews its connected chain.
+Click to add the chain. Chains stay in the selected source object and stop
+at branches; crossing guides are selected separately. Only one pick role
+(Boundary or Internal Curves) is active, while both chain checkboxes can
+be configured independently. Internal picks never remove existing boundary curves. Selected internal edges remain highlighted until the
 panel closes. These are independent shape constraints, not part of the
 closed boundary. The common spoon
 case (a circular/elliptic rim and symmetric diametric circular arc) uses an
@@ -495,9 +571,14 @@ are not supported. Existing saved Boundary Surface G1 properties are retained.
 path and, optionally, a guide rail. Preselected curves are assigned to
 Profiles; assign Path and Guide explicitly in the task. The Profiles
 button appends selected sections, and Remove removes selected source rows.
-A single profile must be at the path start. Multiple profiles must each
-have a unique, distinct path station, with one at the start; all must be
-open or all closed. The native pipe-shell builder orders them along the
+For an open path, one profile must be at the path start. Open straight
+sketch sections use the sketch plane, not an intersection with the line
+itself. A standalone offset straight section is also supported when its
+transverse station is unique. A single section on a closed path uses its
+unique contact or closest section-plane crossing as the internal sweep
+start, including inside a path edge; the original path geometry is not
+modified. Multiple profiles must each have a unique, distinct path station,
+with one at the start; all must be open or all closed. The native pipe-shell builder orders them along the
 path, independent of the profile selection order. If no profile is placed
 at the end, the native solver extends the last section to the path end.
 Unless section alignment is enabled, every input profile is checked
@@ -522,11 +603,11 @@ editable parameters. Use Patch and Stitch when a closed solid is desired.
 
 ### Chain selection preview
 
-For commands with Chain Selection, hovering a source edge shows the whole
+For commands with Chain Selection, while the corresponding input button is armed, hovering a source edge shows the whole
 expanded chain in yellow; accepted edges are highlighted in magenta until
 the task panel closes. Existing command-specific selection rules are
 preserved. Patch defaults to Chain Selection on and still previews
-immediately after clicking a free boundary.
+immediately after clicking a free boundary with Add selection armed.
 
 ## Mirror and Fillet
 
@@ -558,26 +639,26 @@ tangent-circle sizing reference.
 
 ## Geometry Check & Copy
 
-Select the final solid or a surface object, then run **Geometry Check & Copy**
-from Edit Surface. The native BRep validity and detailed BOPCheck analyses
-are run on a deep geometry copy, without repairing or modifying the source.
+Select a solid or surface at any modelling stage, then run **Geometry Check
+& Copy** from Edit Surface. If no object was preselected, use **Use selected
+object** to choose one. The source is checked when registered; click **Check**
+to repeat the check at any time. The native BRep validity and detailed BOPCheck
+analyses run on a deep geometry copy, without repairing or modifying the source.
 The result reports the face/solid counts, free and non-manifold edges, and
-the solid volume. For surfaces, shared-edge tangency is sampled at three
-positions (G1 within 0.5°, tangent breaks, or unchecked); sharp G0 junctions
-and intentional open boundaries are reported, not treated as errors.
-This is a geometry/topology diagnostic, not a guarantee of global G1 or
-future Thickness/Fillet success.
+solid volume. For surfaces, shared-edge tangency is sampled at three positions
+(G1 within 0.5°, tangent breaks, or unchecked); sharp G0 junctions and intentional
+open boundaries are informational, not errors. This is a geometry/topology
+diagnostic, not a guarantee of global G1 or future Thickness/Fillet success.
 
-For a valid single solid, the command creates a top-level plain
-`Part::Feature` named after the source with the suffix **(Checked Copy)**.
-The solid has its own deep-copied BRep in document/world coordinates, no
-source links, no FeaturePython proxy, and no modelling dependencies. The
-source is hidden, not removed, and the new copy selected. Users can delete
-or organize the previous history themselves; the independent solid is
-unaffected and can be saved or used as the input to further Part operations.
-Undo reverts the copy and visibility change. For valid surface-only or
-multi-solid objects, the command reports the geometry without creating a
-solid copy. A failed validity/BOP check never creates a copy.
+Checking never creates any objects. Click **Copy** explicitly when ready:
+valid surfaces, shells, surface compounds, single solids and multi-solid
+compounds can all be copied. The current source is checked again before copying.
+The resulting top-level plain `Part::Feature` has the suffix **(Checked Copy)**,
+its own deep-copied BRep in document/world coordinates, no source links, no
+FeaturePython proxy and no modelling dependencies. The source is retained;
+**Hide source after copy** controls visibility (on by default). A failed check
+never creates a copy. The task panel remains open for further checks or copies
+until closed, and each copy is individually undoable.
 
 ## Reflection View and Zebra View
 
@@ -615,24 +696,31 @@ feedback and material colors.
 
 ## Offset Surface and Thickness
 
-The Edit Surface toolbar uses the **original FreeCAD Part commands**
-(`Part_Offset` and `Part_Thickness`). These are the installed FreeCAD
-version's actual commands, not copies or new wrappers; their icons,
-selection rules, task panels, geometry algorithms, result types and
-validation are unchanged. No Part Design Body or BaseFeature is required.
-The native Thickness workflow expects a solid and selected opening faces.
-For a surface-built model, close the surface with Patch and Stitch first
-when required by the native command. Offset uses the native 3D Offset
-dialog, including **Fill offset**, which builds a solid wall from a suitable
-surface. Both native features keep their source as a parametric reference;
-the source may be hidden by the normal native visibility behavior.
+The Edit Surface toolbar now uses independent CAMPSMITH **3D Offset** and
+**Thickness** Python features and task panels, with CAMPSMITH icons.
+They no longer invoke the native Part commands or create native Part
+Offset/Thickness feature objects. The geometry still uses FreeCAD's shared
+OCCT offset and thickness kernel via the Python shape API, so the
+workbench can independently improve or replace its modelling logic.
+No Part Design Body or BaseFeature is required.
 
-The independent experimental Offset/Thickness commands introduced in
-0.10.0 are no longer offered in the normal toolbar/menu. Their Python
-feature and view-provider modules remain installed so existing saved
-features can still be loaded, recomputed and edited. No automatic migration
-or tolerance adjustment is performed. Further improvements will be
-driven by specific reproducible native Part failures.
+- **3D Offset:** select a surface, connected faces or a solid. Set the
+  signed Distance; enable **Fill offset** for a surface to produce a solid wall.
+- **Thickness:** select a solid's opening faces to remove, or select an open
+  surface to thicken directly into a solid wall.
+- Both use the same explicit picking controls as other CAMPSMITH commands,
+  including preselection and Ctrl multi-selection of faces.
+- Both expose signed distance (default +1 mm), Skin/Pipe/RectoVerso mode,
+  Arc/Tangent/Intersection join, optional intersection/self-intersection,
+  tolerance (default 0.0001 mm) and optional Refine (off by default).
+  Kernel support depends on the source geometry and FreeCAD/OCCT version.
+- Use **Update preview** or OK to calculate. The source object is retained
+  as a parametric reference; **Hide source on OK** controls its visibility.
+  Double-click the new feature to edit it. Basic result validity is checked;
+  use Geometry Check & Copy for more detailed validation.
+
+Existing native Part features and the earlier experimental 0.10.0 Python
+features remain unchanged; no automatic migration is performed.
 
 The G2/G3 choices have been removed from the Patch, Boundary and Blend
 Curve modelling dialogs for stability. Legacy files retain their saved
@@ -825,6 +913,15 @@ Offscreen Qt GUI tests verify selection of the new solid, hiding the source,
 Undo, surface inspection and empty-selection feedback. Actual Windows
 FreeCAD 26.3 interaction and rendering remain to be tested.
 
+### Independent Geometry Check & Copy
+
+Linux FreeCAD tests verify that inspection alone creates no objects,
+valid faces/shells/surface compounds and multi-solid compounds are copied
+without dependencies, and a source changed to invalid geometry after a
+passing check is rejected at copy time. Offscreen GUI tests verify repeated
+checks, explicit copying, visibility control, Close and Undo. Windows
+FreeCAD 26.3 still requires real-environment validation.
+
 ### 0.13.0 Reflection and Zebra validation
 
 Native Coin3D texturing was verified on the FreeCAD BRep sphere face set
@@ -843,3 +940,12 @@ images, 4096-pixel input, and lossless Coin texture round-trips. The GUI
 smoke test verifies temporary mesh refinement and restoration; actual
 OpenGL rendering of both modes was also tested using Mesa EGL. Windows
 FreeCAD 26.3 GPU performance remains to be verified on the target device.
+
+### 0.14.0 Wrap Curve and same-source Loft validation
+
+Regression cases cover full/partial cylinders, seam crossing, offset,
+rotation, closed artwork trimming, straight-extruded ellipses and splines,
+unsupported/out-of-bounds targets, and saved/reopened source links. The
+same-source Loft test uses disconnected end edges of an open rounded
+rectangle Sweep and checks a tangent bridge and saved/reopened section
+order. Windows FreeCAD 26.3 still requires real-device validation.

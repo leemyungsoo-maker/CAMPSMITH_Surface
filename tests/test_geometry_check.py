@@ -6,7 +6,7 @@ import unittest
 import FreeCAD as A
 import Part
 
-from campsmith_surface.geometry_check import create_checked_copy, inspect_geometry
+from campsmith_surface.geometry_check import create_checked_copy, check_source, inspect_geometry
 
 V=A.Vector
 
@@ -86,8 +86,8 @@ class GeometryCheckTests(unittest.TestCase):
         shell=Part.makeShell(sides)
         source=self.feature("BentShell",shell)
         before=len(self.doc.Objects)
-        obj,r=create_checked_copy(self.doc,source)
-        self.assertIsNone(obj)
+        shape,r=check_source(self.doc,source)
+        self.assertEqual(shape.ShapeType,"Shell")
         self.assertEqual(r.kind,"Surface")
         self.assertEqual(r.faces,2)
         self.assertEqual(r.free_edges,6)
@@ -96,6 +96,17 @@ class GeometryCheckTests(unittest.TestCase):
         self.assertIn(r.break_names[0],r.summary())
         self.assertEqual(r.nonmanifold_edges,0)
         self.assertEqual(len(self.doc.Objects),before)
+        self.assertTrue(r.can_copy)
+        obj,report=create_checked_copy(self.doc,source)
+        self.assertEqual(report.kind,"Surface")
+        self.assertEqual(obj.Shape.ShapeType,"Shell")
+        self.assertEqual(obj.OutList,[])
+        self.assertEqual(obj.InList,[])
+        self.assertAlmostEqual(obj.Shape.Area,shell.Area)
+        self.doc.removeObject(source.Name);self.doc.recompute()
+        self.assertTrue(obj.Shape.isValid())
+        self.assertEqual(len(obj.Shape.Faces),2)
+        obj.Shape.check(True)
         # Flat adjacent sewn patches are reported as G1.
         flat=Part.makeShell([Part.makePlane(10,10),Part.makePlane(10,10,V(10,0,0))])
         r=inspect_geometry(flat)
@@ -119,11 +130,43 @@ class GeometryCheckTests(unittest.TestCase):
         self.assertEqual(r.kind,"Solid")
         second=Part.makeBox(5,5,5,V(100,0,0))
         source=self.feature("CompoundTwo",Part.Compound([box,second]))
-        obj,r=create_checked_copy(self.doc,source)
-        self.assertIsNone(obj)
+        before=len(self.doc.Objects)
+        shape,r=check_source(self.doc,source)
+        self.assertEqual(len(self.doc.Objects),before)
         self.assertEqual(r.kind,"Multi-solid")
         self.assertEqual(r.solids,2)
-        self.assertFalse(r.can_copy)
+        self.assertTrue(r.can_copy)
+        obj,r=create_checked_copy(self.doc,source)
+        self.assertEqual(obj.Shape.ShapeType,"Compound")
+        self.assertEqual(len(obj.Shape.Solids),2)
+        self.assertEqual(obj.OutList,[])
+        self.assertAlmostEqual(obj.Shape.Volume,box.Volume+second.Volume)
+        obj.Shape.check(True)
+
+    def test_surface_compound_snapshots_remain_independent(self):
+        source=self.feature("SurfaceCompound",Part.Compound([
+            Part.makePlane(10,20),Part.makePlane(2,5,V(30,0,0))]))
+        shape,report=check_source(self.doc,source)
+        self.assertEqual(len(self.doc.Objects),1)
+        self.assertEqual(report.kind,"Surface")
+        self.assertEqual(shape.ShapeType,"Compound")
+        self.assertEqual(report.faces,2)
+        obj,_=create_checked_copy(self.doc,source)
+        self.assertEqual(obj.Shape.ShapeType,"Compound")
+        self.assertEqual(obj.OutList,[])
+        self.assertEqual(obj.InList,[])
+        self.assertAlmostEqual(obj.Shape.Area,210.)
+        source.Shape=Part.makePlane(4,5)
+        self.doc.recompute()
+        self.assertAlmostEqual(obj.Shape.Area,210.)
+        # A previously passing result must not allow an invalid updated shape
+        # to be copied; existing snapshots stay intact.
+        p=Part.makePolygon([V(0,0,0),V(10,10,0),V(0,10,0),V(10,0,0),V(0,0,0)])
+        source.Shape=Part.Face(p);self.doc.recompute()
+        with self.assertRaisesRegex(ValueError,"Geometry check failed"):
+            create_checked_copy(self.doc,source)
+        self.assertEqual(len(self.doc.Objects),2)
+        self.assertTrue(obj.Shape.isValid())
 
     def test_curve_and_mixed_input_rejected(self):
         curve=self.feature("Curve",Part.makeLine(V(),V(1,0,0)))

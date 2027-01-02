@@ -32,6 +32,8 @@ try:
     Gui.Selection.clearSelection()
     for name in names:Gui.Selection.addSelection(source,name)
     panel.pick()
+    assert panel.inputs.role=="source" and source.ViewObject.Visibility
+    panel.pick()
     assert panel.valid and not source.ViewObject.Visibility and fillet.ViewObject.Visibility
     panel.mode.setCurrentIndex(0)
     assert panel.valid and panel.radius.isEnabled()

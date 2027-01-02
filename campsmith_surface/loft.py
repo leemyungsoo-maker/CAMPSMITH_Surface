@@ -84,10 +84,62 @@ def profile_edge_names(obj,seed):
     return connected_edge_names(obj,seed)
 
 
+def _straight_g1_bridge(wires,profiles,start_spec,end_spec):
+    """Use an exact extruded skin for matching translated end sections when
+    both support tangent fields agree with the translation. This avoids
+    unnecessary C0 NURBS knots on a gap in an otherwise continuous sweep."""
+    import math
+    from .end_conditions import EndCondition,unit,sample_wire,distance
+    from .segments import translated_vector
+    if len(wires)!=2 or wires[0].isClosed():return None
+    if any(s[0] not in ("Free","Tangent to Face") or abs(s[1]-1.)>1e-10 for s in (start_spec,end_spec)):return None
+    if not any(s[0]=="Tangent to Face" for s in (start_spec,end_spec)):return None
+    try:
+        v=translated_vector(wires[0],wires[1],1e-6)
+        for k,spec in enumerate((start_spec,end_spec)):
+            if spec[0]=="Free":continue
+            condition=EndCondition(*spec,wires[k],wires[1-k],profiles[k][0])
+            desired=unit(v if k==0 else -v)
+            for e in wires[k].Edges:
+                for i in range(1,32):
+                    t=e.FirstParameter+(e.LastParameter-e.FirstParameter)*i/32
+                    if condition.direction(e.valueAt(t),e.tangentAt(t)).dot(desired)<math.cos(math.radians(.05)):
+                        return None
+        shape=wires[0].extrude(v)
+        if shape.isNull() or not shape.isValid() or not shape.Faces or shape.Solids:return None
+        if max(distance(p,shape) for p in sample_wire(wires[1],33))>1e-6:return None
+        if shape.check(True):return None
+        return shape
+    except Exception:
+        return None
+
+
 def build_surface(profiles, ruled=False, closed=False, max_degree=5,
                   start_spec=("Free",1.0,0.0,None), end_spec=("Free",1.0,0.0,None),
                   span_modes=(),g1_transitions=True,method_report=None,rails=()):
     """Return a non-solid loft in the order of the provided references."""
+    if len(profiles) < 2:
+        raise ValueError("Select at least two profiles.")
+    if closed and len(profiles) < 3:
+        raise ValueError("Closed loft requires at least three profiles.")
+    if not 2 <= int(max_degree) <= 14:
+        raise ValueError("Maximum degree must be between 2 and 14.")
+    seen = {}
+    wires = []
+    for obj, names in profiles:
+        if obj is None:
+            raise ValueError("A source profile has been deleted.")
+        refs=set(n for n in names if n) or {""}
+        used=seen.setdefault(obj.Name,set())
+        if used and ("" in used or "" in refs or used.intersection(refs)):
+            raise ValueError("Profiles must not reuse the same source edge or whole object.")
+        used.update(refs)
+        wire = profile_wire(obj, names)
+        if wire.isNull() or not wire.isValid():
+            raise ValueError("Invalid profile: " + obj.Label)
+        wires.append(wire)
+    if len({wire.isClosed() for wire in wires}) != 1:
+        raise ValueError("Do not mix open and closed profiles.")
     if rails and any(rails):
         from .rail_loft import guided_loft,rail_wire
         if len(rails)!=2 or not all(rails) or len(profiles)!=2:
@@ -96,30 +148,16 @@ def build_surface(profiles, ruled=False, closed=False, max_degree=5,
             raise ValueError("Rail loft requires Smooth, open loft and Free start/end conditions.")
         if not 2<=int(max_degree)<=14:
             raise ValueError("Maximum degree must be between 2 and 14.")
-        result=guided_loft([profile_wire(o,n) for o,n in profiles],
+        result=guided_loft(wires,
                            [rail_wire(r) for r in rails],max_degree)
         if method_report is not None:method_report.append("Two-rail guided loft (sampled boundary fit ≤ 0.00001 mm)")
         return result
-    if len(profiles) < 2:
-        raise ValueError("Select at least two profiles.")
-    if closed and len(profiles) < 3:
-        raise ValueError("Closed loft requires at least three profiles.")
-    if not 2 <= int(max_degree) <= 14:
-        raise ValueError("Maximum degree must be between 2 and 14.")
-    seen = set()
-    wires = []
-    for obj, names in profiles:
-        if obj is None:
-            raise ValueError("A source profile has been deleted.")
-        if obj.Name in seen:
-            raise ValueError("Use a different source object for each profile.")
-        seen.add(obj.Name)
-        wire = profile_wire(obj, names)
-        if wire.isNull() or not wire.isValid():
-            raise ValueError("Invalid profile: " + obj.Label)
-        wires.append(wire)
-    if len({wire.isClosed() for wire in wires}) != 1:
-        raise ValueError("Do not mix open and closed profiles.")
+    if (not ruled and not closed and "Ruled" not in span_modes and len(wires)==2
+            and profiles[0][0]==profiles[1][0]):
+        bridge=_straight_g1_bridge(wires,profiles,start_spec,end_spec)
+        if bridge is not None:
+            if method_report is not None:method_report.append("Exact tangent bridge")
+            return bridge
     if method_report is not None:method_report.append("Native Loft")
     if not ruled and not closed:
         from .extension_skin import eligible as extension_eligible,matched_extension
@@ -171,11 +209,20 @@ class SurfaceLoft:
         obj.addProperty("App::PropertyString", "StatusMessage", "Loft",
                         "Last modelling result.")
         obj.setEditorMode("StatusMessage", 1)
+        self.add_profile_group_property(obj)
         self.add_end_properties(obj)
         self.add_span_properties(obj)
         self.add_method_property(obj)
         self.add_rail_properties(obj)
         obj.Proxy = self
+
+    @staticmethod
+    def add_profile_group_property(obj):
+        if "ProfileGroupSizes" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyIntegerList","ProfileGroupSizes","Loft",
+                            "Number of linked subelements in each ordered profile (internal).")
+            obj.ProfileGroupSizes=[]
+            obj.setEditorMode("ProfileGroupSizes",2)
 
     @staticmethod
     def add_end_properties(obj):
@@ -220,6 +267,7 @@ class SurfaceLoft:
                 setattr(obj,name,[])
 
     def onDocumentRestored(self, obj):
+        self.add_profile_group_property(obj)
         self.add_end_properties(obj)
         self.add_span_properties(obj)
         self.add_method_property(obj)
@@ -228,7 +276,7 @@ class SurfaceLoft:
     def execute(self, obj):
         try:
             method=[]
-            result = build_surface(obj.Profiles, obj.Ruled, obj.ClosedLoft,
+            result = build_surface(get_profile_refs(obj), obj.Ruled, obj.ClosedLoft,
                                    obj.MaxDegree,
                                    (str(obj.StartCondition),obj.StartMagnitude,obj.StartAngle,obj.StartFace),
                                    (str(obj.EndCondition),obj.EndMagnitude,obj.EndAngle,obj.EndFace),
@@ -255,11 +303,36 @@ def normalize_refs(profiles):
     return [(obj, list(names) or [""]) for obj, names in profiles]
 
 
+def set_profile_refs(obj,profiles):
+    """Preserve independent ordered sections even when FreeCAD merges adjacent
+    LinkSubList entries with the same source. Keep actual subelement links for
+    dependency tracking and topological name updates."""
+    refs=normalize_refs(profiles)
+    obj.Profiles=refs
+    obj.ProfileGroupSizes=[len(names) for _,names in refs] if len({o.Name for o,_ in refs})<len(refs) else []
+
+
+def get_profile_refs(obj):
+    sizes=list(getattr(obj,"ProfileGroupSizes",[]))
+    if not sizes:
+        return [(o,list(names)) for o,names in obj.Profiles]
+    flat=[(o,n) for o,names in obj.Profiles for n in (names or [""])]
+    if any(n<1 for n in sizes) or sum(sizes)!=len(flat):
+        raise ValueError("Profile links changed; reselect the loft profiles.")
+    refs=[];offset=0
+    for size in sizes:
+        group=flat[offset:offset+size];offset+=size
+        if any(o!=group[0][0] for o,n in group):
+            raise ValueError("Profile links changed; reselect the loft profiles.")
+        refs.append((group[0][0],[n for o,n in group]))
+    return refs
+
+
 def create_loft(doc, profiles=(), rails=()):
     obj = doc.addObject("Part::FeaturePython", "CampsmithLoft")
     obj.Label = "Surface Loft"
     SurfaceLoft(obj)
-    obj.Profiles = normalize_refs(profiles)
+    set_profile_refs(obj,profiles)
     if rails:
         obj.Rail1=normalize_refs(rails[0]);obj.Rail2=normalize_refs(rails[1])
     return obj

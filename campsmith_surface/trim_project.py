@@ -361,13 +361,20 @@ def _directional_chain(edges,faces,d,both):
     # The MitCad directional method is a swept sheet followed by a section
     # against bounded target faces, not the stock projection command.
     target=_compound(faces);swept=_compound(walls)
-    reference=[]
+    reference=[];reference_runs=[]
     try:
         reference=target.section(swept,False).Edges
         runs=_wires(reference)
         if runs and all(distance(p,target)<=ON_TOL and distance(p,swept)<=ON_TOL
                         for w in runs for e in w.Edges for p in e.discretize(65)):
-            return runs
+            reference_runs=runs
+            # A boolean section can approximate a smooth spline by thousands
+            # of degree-1/C0 spans. It may be within tolerance but is poor
+            # input for Trim or Extrude. Prefer a smooth kernel projection
+            # whenever it recovers the same complete set of section runs.
+            if not any(isinstance(e.Curve,Part.BSplineCurve) and
+                       str(e.Curve.Continuity).endswith("C0") for w in runs for e in w.Edges):
+                return runs
     except Exception:
         pass
     # OCCT section approximation can produce relatively loose B-spline
@@ -388,20 +395,26 @@ def _directional_chain(edges,faces,d,both):
                         clipped=candidate.common(swept,ON_TOL)
                         accurate.extend(clipped.Edges)
             except Exception:continue
-    runs=_wires(accurate)
-    if not runs:
-        if reference:raise ValueError("Projection retry could not recover the section geometry.")
-        raise ProjectionMiss("Curves miss the faces or projection failed. Try Flip or Both Sides.")
-    if any(distance(p,target)>ON_TOL or distance(p,swept)>ON_TOL
-           for w in runs for e in w.Edges for p in e.discretize(101)):
-        raise ValueError("Projected curve failed the face/direction tolerance check.")
-    if reference:
-        combined=_compound(runs)
-        for e in reference:
-            tolerance=max(ON_TOL*3,e.getTolerance(1)*3)
-            if any(distance(p,combined)>tolerance for p in e.discretize(41)):
-                raise ValueError("Projection retry did not recover every section run.")
-    return runs
+    try:
+        runs=_wires(accurate)
+        if not runs:
+            if reference:raise ValueError("Projection retry could not recover the section geometry.")
+            raise ProjectionMiss("Curves miss the faces or projection failed. Try Flip or Both Sides.")
+        if any(distance(p,target)>ON_TOL or distance(p,swept)>ON_TOL
+               for w in runs for e in w.Edges for p in e.discretize(101)):
+            raise ValueError("Projected curve failed the face/direction tolerance check.")
+        if reference:
+            combined=_compound(runs)
+            for e in reference:
+                tolerance=max(ON_TOL*3,e.getTolerance(1)*3)
+                if any(distance(p,combined)>tolerance for p in e.discretize(41)):
+                    raise ValueError("Projection retry did not recover every section run.")
+        return runs
+    except ValueError:
+        # Retain a geometrically verified section only if the smooth retry
+        # cannot cover all runs. Trim will still validate the split.
+        if reference_runs:return reference_runs
+        raise
 
 
 def project_runs(curves,targets,mode="Along Direction",direction="Automatic",direction_ref=None,both=False,flip=False):
@@ -485,7 +498,7 @@ def _extend_on_face(edge,tip,tangent,faces):
     if reach<=0:return None
     try:
         C=App.Base.Vector2d
-        line=Part.Geom2d.LineSegment2d(C(u,v),C(u+x*reach,v+y*reach))
+        line=Part.Geom2d.Line2dSegment(C(u,v),C(u+x*reach,v+y*reach))
         return line.toShape(s)
     except Exception:
         if _planar(face):return Part.makeLine(tip,tip+tangent*reach)
@@ -593,8 +606,19 @@ class SurfaceTrim:
     def regions(self,obj):
         if not obj.Source:raise ValueError("Select the surface to trim.")
         if any(o==obj.Source for o,_ in obj.Tools):raise ValueError("A surface cannot trim itself.")
-        return trim_regions(_world_shape(obj.Source,""),str(obj.ToolType),obj.Tools,obj.Offset.Value,
-                            obj.Extend,str(obj.Direction),obj.DirectionReference)
+        try:
+            return trim_regions(_world_shape(obj.Source,""),str(obj.ToolType),obj.Tools,obj.Offset.Value,
+                                obj.Extend,str(obj.Direction),obj.DirectionReference)
+        except Exception as exc:
+            # Pre-update projection features may still hold a polygonal
+            # C0 section. Do not silently change their EdgeN references.
+            if str(obj.ToolType)=="Curves on surface":
+                for tool,names in obj.Tools:
+                    if tool is None or not isinstance(getattr(tool,"Proxy",None),ProjectedCurve):continue
+                    if any(isinstance(e.Curve,Part.BSplineCurve) and str(e.Curve.Continuity).endswith("C0")
+                           for e in tool.Shape.Edges):
+                        raise ValueError(str(exc)+" Recompute the Projected Curve and check the trimming edge selection.") from exc
+            raise
 
     def picked(self,obj,parts):
         pl=_placement(obj.Source)

@@ -8,6 +8,7 @@ from .patch import boundary_chain
 from .boundary import create_boundary, SurfaceBoundary
 from .loft import _world_shape
 from .selection_preview import ChainOverlay
+from .input_selection import InputSelection,recompute_preview
 from . import icon_path, SURFACE_COLOR, SURFACE_LINE_COLOR
 
 
@@ -95,6 +96,7 @@ class BoundaryPanel:
         self.internal=_flat(obj.InternalCurves);self.curve_tangents=_flat(obj.TangentCurves)
         self.labels=EdgeLabels();self.overlay=ChainOverlay()
         self.finished=False;self.observing=False;self.calculating=False
+        self.inputs=InputSelection(self,lambda _:self.removePreselection())
         self.form=QtWidgets.QWidget();self.form.setWindowTitle("Boundary Surface")
         layout=QtWidgets.QVBoxLayout(self.form)
         boundary_box=QtWidgets.QGroupBox("Boundary");outer=QtWidgets.QVBoxLayout(boundary_box);layout.addWidget(boundary_box)
@@ -107,7 +109,9 @@ class BoundaryPanel:
         self.chain.toggled.connect(lambda on:self.chain_mode_changed(self.chain,on))
         row=QtWidgets.QHBoxLayout()
         for title,fn in (("Add selection",self.add_selection),("Remove",self.remove),("Clear",self.clear)):
-            button=QtWidgets.QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
+            button=QtWidgets.QPushButton(title);row.addWidget(button)
+            if title=="Add selection":self.inputs.bind("boundary",button,self.register_boundary,"Select boundary curves or surface edges.");self.add_button=button
+            else:button.clicked.connect(fn)
         outer.addLayout(row)
         inner_box=QtWidgets.QGroupBox("Internal Curves");inner_layout=QtWidgets.QVBoxLayout(inner_box);layout.addWidget(inner_box)
         self.internal_list=QtWidgets.QListWidget();self.internal_list.setMaximumHeight(88)
@@ -119,7 +123,9 @@ class BoundaryPanel:
         inner_layout.addWidget(self.internal_chain)
         row=QtWidgets.QHBoxLayout()
         for title,fn in (("Add selection",self.add_internal),("Remove",self.remove_internal),("Clear",self.clear_internal)):
-            button=QtWidgets.QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
+            button=QtWidgets.QPushButton(title);row.addWidget(button)
+            if title=="Add selection":self.inputs.bind("internal",button,self.register_internal,"Select internal guide curves.");self.internal_button=button
+            else:button.clicked.connect(fn)
         inner_layout.addLayout(row)
         hint=QtWidgets.QLabel("One closed boundary. Curve G1 uses a virtual face normal to the curve plane. Internal curves constrain the shape without closing the boundary.")
         hint.setWordWrap(True);layout.addWidget(hint)
@@ -208,11 +214,7 @@ class BoundaryPanel:
         self.labels.update_edges(self.curves+self.edges,selected)
 
     def chain_mode_changed(self,control,on):
-        # There is only one active destination for automatic viewport picks.
-        # Keep the two controls separate but prevent ambiguous simultaneous modes.
-        if on:
-            other=self.internal_chain if control is self.chain else self.chain
-            if other.isChecked():other.setChecked(False)
+        # The active button, not a checkbox, decides the input destination.
         self.removePreselection()
 
     def _pick_ref(self,docname,objname,subname):
@@ -224,7 +226,7 @@ class BoundaryPanel:
         return obj,sub
 
     def setPreselection(self,docname,objname,subname,*_):
-        if self.internal_chain.isChecked():
+        if self.inputs.role=="internal" and self.internal_chain.isChecked():
             try:
                 picked=self._pick_ref(docname,objname,subname)
                 if not picked:self.overlay.hover([]);return
@@ -233,7 +235,8 @@ class BoundaryPanel:
                 # Do not preview an automatic pick which would remove a boundary.
                 self.overlay.hover([] if any(r in self.curves for r in refs) else refs)
             except Exception:self.overlay.hover([])
-        else:self.overlay.hover_from(self,docname,objname,subname,boundary_chain)
+        elif self.inputs.role=="boundary":self.overlay.hover_from(self,docname,objname,subname,boundary_chain)
+        else:self.removePreselection()
     def removePreselection(self,*_):self.overlay.hover([])
 
     def add_internal_refs(self,refs,move_boundary=False):
@@ -247,43 +250,36 @@ class BoundaryPanel:
             if ref in self.curves:self.curves.remove(ref);changed=True
             if ref in self.curve_tangents:self.curve_tangents.remove(ref);changed=True
         if changed:self.sync();self.refresh()
+        return changed
 
-    def add_internal(self):
-        try:
-            refs=selected_boundary(self.doc,self.obj,False)
-            if any(obj.Shape.Faces for obj,_ in refs):raise ValueError("Select sketches or standalone internal curves.")
-            if self.internal_chain.isChecked():
-                expanded=[]
-                for obj,seed in refs:
-                    for name in internal_chain(obj,seed):
-                        if (obj,name) not in expanded:expanded.append((obj,name))
-                refs=expanded
-            self.add_internal_refs(refs,move_boundary=True)
-        except Exception as exc:self.status.setText(str(exc))
+    def add_internal(self):self.inputs.request("internal")
+
+    def register_internal(self,entries):
+        refs=selected_boundary(self.doc,self.obj,False,entries)
+        refs=[(o,n) for o,n in refs if not o.Shape.Faces]
+        if self.internal_chain.isChecked():
+            expanded=[]
+            for obj,seed in refs:
+                for name in internal_chain(obj,seed):
+                    if (obj,name) not in expanded:expanded.append((obj,name))
+            refs=expanded
+        # Never silently move a registered boundary into the internal list.
+        return self.add_internal_refs(refs,move_boundary=False)
 
     def add_refs(self,refs):
         curves,edges=_split(refs)
         new_curves=[r for r in curves if r not in self.curves and r not in self.internal]
         new_edges=[r for r in edges if r not in self.edges]
-        if not new_curves and not new_edges:return
-        self.curves.extend(new_curves);self.edges.extend(new_edges);self.sync();self.refresh()
+        if not new_curves and not new_edges:return False
+        self.curves.extend(new_curves);self.edges.extend(new_edges);self.sync();self.refresh();return True
 
     def addSelection(self,docname,objname,subname,point):
-        if not (self.chain.isChecked() or self.internal_chain.isChecked()):return
-        try:
-            picked=self._pick_ref(docname,objname,subname)
-            if not picked:return
-            obj,sub=picked
-            if self.internal_chain.isChecked():
-                if obj.Shape.Faces:return
-                self.add_internal_refs([(obj,n) for n in internal_chain(obj,sub)])
-            else:self.add_refs([(obj,n) for n in boundary_chain(obj,sub)])
-            self.removePreselection()
-        except Exception as exc:self.status.setText(str(exc))
+        if not self.calculating:self.inputs.handle(docname,objname,subname,point)
 
-    def add_selection(self):
-        try:self.add_refs(selected_boundary(self.doc,self.obj,self.chain.isChecked()))
-        except Exception as exc:self.status.setText(str(exc))
+    def add_selection(self):self.inputs.request("boundary")
+
+    def register_boundary(self,entries):
+        return self.add_refs(selected_boundary(self.doc,self.obj,self.chain.isChecked(),entries))
 
     def remove(self):
         for i in sorted({idx.row() for idx in self.curve_table.selectedIndexes()},reverse=True):
@@ -300,10 +296,10 @@ class BoundaryPanel:
         self.sync();self.refresh()
 
     def clear_internal(self):
-        self.internal=[];self.sync();self.refresh()
+        self.inputs.cancel("internal");self.internal=[];self.sync();self.refresh()
 
     def clear(self):
-        self.curves=[];self.edges=[];self.tangents=[];self.curvatures=[];self.curve_tangents=[];self.sync();self.refresh()
+        self.inputs.cancel("boundary");self.curves=[];self.edges=[];self.tangents=[];self.curvatures=[];self.curve_tangents=[];self.sync();self.refresh()
 
     def refresh(self,*_):
         if self.curvatures:
@@ -315,7 +311,7 @@ class BoundaryPanel:
         self.obj.TangentEdges=_group(self.tangents);self.obj.CurvatureEdges=_group(self.curvatures)
         self.obj.InternalCurves=_group(self.internal);self.obj.TangentCurves=_group(self.curve_tangents)
         self.update_labels();self.overlay.selected(self.curves+self.edges+self.internal)
-        self.doc.recompute()
+        recompute_preview(self,bool(self.curves or self.edges),"Select boundary curves and/or surface edges.")
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         self.status.setText(("Boundary surface ready — "+str(len(self.tangents)+len(self.curve_tangents))+" G1, "+str(len(self.internal))+" internal curve(s) verified.")
                             if self.valid else self.obj.StatusMessage or "Choose a closed boundary.")
@@ -323,7 +319,7 @@ class BoundaryPanel:
             self.status.setText(self.status.text()+"\nBRep tolerance: {:.6g} mm; check geometry before Thickness.".format(self.obj.MaximumTolerance.Value))
 
     def cleanup(self):
-        self.labels.close();self.overlay.close()
+        self.inputs.cancel();self.labels.close();self.overlay.close()
         if self.observing:
             try:Gui.Selection.removeObserver(self)
             except Exception:pass
@@ -367,8 +363,7 @@ class BoundaryCommand:
         if not doc or Gui.Control.activeDialog():return
         doc.openTransaction("Create Boundary Surface")
         try:
-            curves,edges=_split(selected_boundary(doc,chain=False))
-            obj=create_boundary(doc,_group(curves),_group(edges))
+            obj=create_boundary(doc,[],[])
             BoundaryViewProvider(obj.ViewObject);Gui.Control.showDialog(BoundaryPanel(obj))
         except Exception as exc:
             doc.abortTransaction();App.Console.PrintError("Campsmith Boundary Surface: "+str(exc)+"\n")

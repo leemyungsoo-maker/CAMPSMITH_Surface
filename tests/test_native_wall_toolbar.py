@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""No real GUI required: ensure the two commands in our workbench are native."""
+"""No real GUI required: ensure the two commands in our workbench are independent."""
 import runpy,sys,types,unittest
 from pathlib import Path
 from unittest.mock import patch
 
-class NativeWallToolbar(unittest.TestCase):
-    def test_native_part_commands(self):
+class IndependentWallToolbar(unittest.TestCase):
+    def test_independent_wall_commands(self):
         toolbars={};menus={};workbenches=[];events=[]
         class Workbench:
             def appendToolbar(self,name,commands):toolbars[name]=commands
@@ -29,10 +29,10 @@ class NativeWallToolbar(unittest.TestCase):
         self.assertIn("CampsmithSurface_GeometryCheck",menus["Campsmith Surface"])
         self.assertEqual(edit.index("CampsmithSurface_Unstitch"),edit.index("CampsmithSurface_Stitch")+1)
         self.assertIn("CampsmithSurface_ProjectedCurve",toolbars["Campsmith Create Curve"])
-        self.assertIn("Part_Offset",edit)
-        self.assertIn("Part_Thickness",edit)
-        self.assertIn("Part_Offset",menus["Campsmith Surface"])
-        self.assertIn("Part_Thickness",menus["Campsmith Surface"])
-        self.assertNotIn("CampsmithSurface_Offset",edit)
-        self.assertNotIn("CampsmithSurface_Thickness",edit)
+        self.assertIn("CampsmithSurface_Offset",edit)
+        self.assertIn("CampsmithSurface_Thickness",edit)
+        self.assertIn("CampsmithSurface_Offset",menus["Campsmith Surface"])
+        self.assertIn("CampsmithSurface_Thickness",menus["Campsmith Surface"])
+        self.assertNotIn("Part_Offset",edit)
+        self.assertNotIn("Part_Thickness",edit)
 if __name__=="__main__":unittest.main()

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""Inspect BRep geometry and freeze a verified solid as an unlinked Part::Feature."""
+"""Inspect BRep geometry and freeze verified surfaces or solids as unlinked Part::Features."""
 import math
 from dataclasses import dataclass
 import Part
@@ -26,7 +26,7 @@ class GeometryReport:
 
     @property
     def can_copy(self):
-        return self.kind == "Solid"
+        return self.kind in ("Solid", "Multi-solid", "Surface")
 
     def summary(self):
         lines = [
@@ -46,12 +46,10 @@ class GeometryReport:
                     if len(names) > 12:
                         text += " (+{} more)".format(len(names)-12)
                     lines.append(label + ": " + text)
-        if self.can_copy:
+        if self.kind in ("Solid", "Multi-solid"):
             lines.append("Volume: {:.6g} mm³".format(self.volume))
         elif self.kind == "Surface":
-            lines.append("No solid copied. Open surface boundaries are not errors.")
-        else:
-            lines.append("No solid copied. Select a single solid for an independent copy.")
+            lines.append("Open surface boundaries are not errors.")
         return "\n".join(lines)
 
 
@@ -152,7 +150,7 @@ def check_source(doc, source):
     # refinement or other geometry changes are performed.
     shape = _world_shape(source, "").copy(True, False)
     report = inspect_geometry(shape)
-    if report.can_copy:
+    if report.kind == "Solid":
         # A compound containing a single solid is still one solid; extract
         # the native Solid so downstream Part commands see a true solid.
         shape = shape if shape.ShapeType == "Solid" else shape.Solids[0].copy(True, False)
@@ -160,22 +158,24 @@ def check_source(doc, source):
 
 
 def create_checked_copy(doc, source):
-    """Check the source; create a plain, dependency-free object only for one valid solid.
+    """Recheck the current source and create an independent BRep snapshot.
 
-    For a surface (or a multi-solid object), return the inspection report with
-    no output. The caller controls transactions and source visibility.
+    All supported valid surface and solid geometry can be copied. The caller
+    controls transactions and visibility; inspection alone uses check_source.
     """
     shape, report = check_source(doc, source)
     if not report.can_copy:
-        return None, report
-    obj = doc.addObject("Part::Feature", "CheckedSolid")
+        raise ValueError("The geometry is not eligible for copying.")
+    name = {"Solid": "CheckedSolid", "Multi-solid": "CheckedCompound",
+            "Surface": "CheckedSurface"}[report.kind]
+    obj = doc.addObject("Part::Feature", name)
     try:
         obj.Label = source.Label + " (Checked Copy)"
         obj.Shape = shape
         doc.recompute()
-        if (obj.OutList or obj.InList or obj.Shape.ShapeType != "Solid" or
-            not obj.Shape.isValid() or not obj.isValid()):
-            raise ValueError("The independent solid copy could not be created.")
+        if (obj.OutList or obj.InList or obj.Shape.ShapeType != shape.ShapeType or
+            obj.Shape.isNull() or not obj.Shape.isValid() or not obj.isValid()):
+            raise ValueError("The independent geometry copy could not be created.")
         return obj, report
     except Exception:
         doc.removeObject(obj.Name)
