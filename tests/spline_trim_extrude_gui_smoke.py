@@ -44,6 +44,20 @@ try:
     Gui.Selection.addSelection(trim,"Edge1")
     assert p.valid and len(e.Shape.Faces)==1 and p.inputs.role is None,p.status.text()
     p.cleanup()
-    print("Spline Projected Curve -> Trim region picker -> Face/Edge Extrude GUI smoke passed.")
+    # A separate actual Trim feature keeps the outside instead, leaving
+    # only the curved opening's edge for the extrusion input.
+    outside=create_trim(doc);outside.ToolType="Curves on surface";outside.Source=source;outside.Tools=[(proj,["Edge1"])]
+    u0,u1,v0,v1=source.Shape.ParameterRange
+    outside.KeepPoints=[source.Shape.valueAt(u0+(u1-u0)*.02,v0+(v1-v0)*.02)]
+    doc.recompute();assert outside.StatusMessage=="OK"
+    hole=next(w for w in outside.Shape.Wires if not w.isSame(outside.Shape.OuterWire))
+    name=next("Edge"+str(i+1) for i,edge in enumerate(outside.Shape.Edges) if edge.isSame(hole.Edges[0]))
+    e=create_extrude(doc);p=ExtrudePanel(e)
+    Gui.Selection.clearSelection();Gui.Selection.addSelection(outside,name);p.add_button.click()
+    assert p.refs==[(outside,[name])] and p.valid and not p.taper.isEnabled(),p.status.text()
+    assert "center normal" in p.status.text()
+    p.reverse.setChecked(True);assert p.valid and e.Reversed,p.status.text()
+    p.cleanup()
+    print("Spline Projected Curve -> Trim region picker -> Face/Edge and curved hole Normal Extrude GUI smoke passed.")
 finally:
     App.closeDocument(doc.Name)

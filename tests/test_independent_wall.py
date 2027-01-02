@@ -4,6 +4,7 @@ import os,tempfile,unittest
 import FreeCAD as A,Part
 from campsmith_surface.wall import build_wall,create_wall_feature,NATIVE_OFFSET_TOLERANCE
 from campsmith_surface.stitch import create_stitch
+from campsmith_surface.edit import create_fillet,_fillet_source
 V=A.Vector
 
 
@@ -12,6 +13,70 @@ class IndependentWallTests(unittest.TestCase):
     def tearDown(self):A.closeDocument(self.doc.Name)
     def feature(self,name,shape):
         o=self.doc.addObject("Part::Feature",name);o.Shape=shape;return o
+
+    def test_filled_offset_fillet_preserves_edge_and_source(self):
+        profiles=[Part.Wire([Part.Ellipse(V(0,0,z),rx,ry).toShape()])
+                  for z,rx,ry in ((0,20,10),(30,24,12))]
+        surfaces=(Part.makePlane(10,15),
+                  Part.makeCircle(10,V(),V(0,0,1),0,180).extrude(V(0,0,20)),
+                  Part.makeLoft(profiles,False))
+        for surface in surfaces:
+            src=self.feature("FilletSurface",surface)
+            offset=create_wall_feature(self.doc,"Offset",(src,[""]));offset.Fill=True
+            for value in (3.,-3.):
+                offset.Value=value;self.doc.recompute()
+                self.assertEqual(offset.StatusMessage,"OK")
+                original=offset.Shape
+                self.assertTrue(original.isValid())
+                original.check(True)
+                i=next(i for i,e in enumerate(original.Edges)
+                       if len(original.ancestorsOfType(e,Part.Face))==2)
+                name="Edge"+str(i+1)
+                prepared,names=_fillet_source(original,[name])
+                self.assertTrue(prepared.Edges[int(names[0][4:])-1].isSame(original.Edges[i]))
+                self.assertAlmostEqual(prepared.Volume,original.Volume,places=6)
+                self.assertEqual(prepared.Orientation,"Forward")
+                fillet=create_fillet(self.doc,(offset,[name]));fillet.Radius=1.
+                self.doc.recompute()
+                self.assertEqual(fillet.StatusMessage,"OK")
+                self.assertTrue(fillet.Shape.isValid())
+                self.assertEqual(len(fillet.Shape.Solids),1)
+                self.assertGreater(fillet.Shape.Volume,0)
+                self.assertAlmostEqual(fillet.Radius.Value,1.)
+                fillet.Shape.check(True)
+                self.assertEqual(offset.Shape.Orientation,original.Orientation)
+                self.assertAlmostEqual(offset.Shape.Volume,original.Volume,places=6)
+                self.assertTrue(offset.Shape.Edges[i].isSame(original.Edges[i]))
+                self.doc.removeObject(fillet.Name)
+
+    def test_two_mm_offset_full_round_rim(self):
+        def capsule(z):
+            a,b,c,d=[V(x,y,z) for x,y in ((-20,-10),(20,-10),(20,10),(-20,10))]
+            return Part.Wire([Part.makeLine(a,b),Part.Arc(b,V(30,0,z),c).toShape(),
+                              Part.makeLine(c,d),Part.Arc(d,V(-30,0,z),a).toShape()])
+        surfaces=(Part.makeCylinder(10,20).Faces[0],Part.makeLoft([capsule(0),capsule(20)],False))
+        for surface in surfaces:
+            src=self.feature("RoundSurface",surface)
+            offset=create_wall_feature(self.doc,"Offset",(src,[""]))
+            offset.Fill=True;offset.Value=2.;self.doc.recompute()
+            self.assertEqual(offset.StatusMessage,"OK")
+            original=offset.Shape
+            rim=next(f for f in original.Faces if abs(f.CenterOfMass.z-20)<1e-7)
+            names=["Edge"+str(i+1) for i,e in enumerate(original.Edges)
+                   if e.Length>3 and any(e.isSame(g) for g in rim.Edges)]
+            self.assertEqual(len(names),2)
+            fillet=create_fillet(self.doc,(offset,names),"Full Round")
+            self.doc.recompute()
+            self.assertEqual(fillet.StatusMessage,"OK")
+            self.assertAlmostEqual(fillet.ComputedRadius.Value,1.,places=7)
+            self.assertTrue(fillet.Shape.isValid());fillet.Shape.check(True)
+            self.assertEqual(len(fillet.Shape.Solids),1)
+            self.assertGreater(fillet.Shape.Volume,0)
+            self.assertLess(fillet.Shape.Volume,original.Volume)
+            self.assertEqual(offset.Shape.Orientation,original.Orientation)
+            self.assertAlmostEqual(offset.Shape.Volume,original.Volume,places=6)
+            self.assertFalse(any(abs(f.CenterOfMass.z-20)<1e-7 and isinstance(f.Surface,Part.Plane)
+                                 for f in fillet.Shape.Faces))
     def test_native_offset_and_fill_parity(self):
         plate=self.feature("Plate",Part.makePlane(10,15,V(0,0,4)))
         box=self.feature("Box",Part.makeBox(10,12,15))

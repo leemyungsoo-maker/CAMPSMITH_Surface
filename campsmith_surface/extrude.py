@@ -20,6 +20,25 @@ POSITION_TOL=1e-4
 DIRECTIONS=("Normal","X","Y","Z","Selected")
 
 
+def _single_face_loop(shape,names):
+    """Return an unambiguous complete, free boundary wire on one face."""
+    if not names or any(not n.startswith("Edge") or not n[4:].isdigit() for n in names):
+        return None
+    indices=[int(n[4:])-1 for n in names]
+    if len(set(indices))!=len(indices) or not all(0<=i<len(shape.Edges) for i in indices):
+        return None
+    allowed=set(free_edge_indices(shape))
+    if not all(i in allowed for i in indices):return None
+    edges=[shape.Edges[i] for i in indices]
+    matches=[]
+    for face in shape.Faces:
+        for loop in face.Wires:
+            if (loop.isClosed() and len(loop.Edges)==len(edges) and
+                    all(any(e.isSame(other) for other in loop.Edges) for e in edges)):
+                matches.append((face,loop))
+    return matches[0] if len(matches)==1 else None
+
+
 def planar_profile_edge_names(obj,seed,tol=1e-5):
     """Expand only the connected coplanar subset of a picked free boundary.
 
@@ -31,6 +50,12 @@ def planar_profile_edge_names(obj,seed,tol=1e-5):
     names=boundary_chain(obj,seed)
     if len(names)<=1 or not seed.startswith("Edge"):return names
     source=obj.Shape
+    # The complete inner loop of one surface is a supported hole profile,
+    # even when its constituent edges are not coplanar. Do not expand
+    # ordinary outer boundaries (e.g. the other end of a swept profile).
+    match=_single_face_loop(source,names)
+    if match is not None and not match[1].isSame(match[0].OuterWire):
+        return [seed]+[name for name in names if name!=seed]
     edges={n:source.Edges[int(n[4:])-1] for n in names}
     samples={n:[e.valueAt(e.FirstParameter+(e.LastParameter-e.FirstParameter)*i/16)
                 for i in range(17)] for n,e in edges.items()}
@@ -402,6 +427,51 @@ def _face_center_normal(face):
         raise ValueError(message) from exc
 
 
+def _edge_loop_center_normal(wire,obj,names):
+    """Recover the enclosed portion of a single curved support for Normal.
+
+    A trimmed hole has no selectable face at its center. Use the support
+    surface's original parameter rectangle and split it by the selected
+    complete boundary loop. Keep only a valid bounded face whose entire
+    free perimeter coincides with that loop. The recovered face is
+    temporary geometry for the direction, never added to the document.
+    """
+    message=("Normal needs a planar profile or a closed boundary loop on one surface face. "
+             "For an incomplete or ambiguous nonplanar edge/curve choose X, Y, Z or Selected direction.")
+    if not wire.isClosed() or not names or not obj.Shape.Faces:raise ValueError(message)
+    try:
+        match=_single_face_loop(_world_shape(obj,""),names)
+        if match is None:raise ValueError(message)
+        support,loop=match
+        if loop.isSame(support.OuterWire) and len(support.Wires)==1:
+            return _face_center_normal(support)
+        from .trim_project import _trim_with_cutters
+        rectangle=support.Surface.toShape(*support.ParameterRange)
+        regions=_trim_with_cutters(rectangle,"Curves on surface",list(loop.Edges))
+        candidates=[]
+        for region in regions:
+            if region.ShapeType!="Face" or not region.isValid() or region.Area<=0:continue
+            edges=[region.Edges[i] for i in free_edge_indices(region)]
+            if not edges:continue
+            if abs(sum(e.Length for e in edges)-loop.Length)>POSITION_TOL*max(1,len(edges)):continue
+            boundary=Part.makeCompound(edges)
+            if any(distance(p,boundary)>POSITION_TOL for e in loop.Edges for p in e.discretize(33)):continue
+            if any(distance(p,loop)>POSITION_TOL for e in edges for p in e.discretize(33)):continue
+            candidates.append(region)
+        if len(candidates)!=1:raise ValueError(message)
+        face=candidates[0]
+        # Use the adjacent face's orientation, not the arbitrary orientation
+        # returned by the temporary split. Both sides of the button should
+        # therefore agree even on a reversed shell.
+        edge=loop.Edges[0];point=edge.valueAt((edge.FirstParameter+edge.LastParameter)*.5)
+        a=unit(support.normalAt(*support.Surface.parameter(point)))
+        b=unit(face.normalAt(*face.Surface.parameter(point)))
+        if a.dot(b)<0:face.reverse()
+        return _face_center_normal(face)
+    except Exception as exc:
+        raise ValueError(message) from exc
+
+
 def build_extrude(profiles,length=10.,reverse=False,taper=0.,fillet_radius=0.,direction="Normal",direction_ref=None):
     """Return (open shape, geometry method, start-continuity information)."""
     if len(profiles)!=1:raise ValueError("Select one face, sketch or connected curve/edge profile.")
@@ -452,11 +522,16 @@ def build_extrude(profiles,length=10.,reverse=False,taper=0.,fillet_radius=0.,di
         if reverse:axis=-axis
         shape=_directional_extrude(wire,axis,length)
         return shape,"Directional extrusion ("+direction+")","G1 to source is not enforced" if obj.Shape.Faces else "Straight directional extrusion"
-    if radius and abs(taper)<1e-8:raise ValueError("Start fillet requires a nonzero taper angle.")
     wire=profile_wire(obj,names)
     try:n=_axis(wire,obj,names)
-    except ValueError as exc:
-        raise ValueError("Normal needs a planar profile or support. For a nonplanar edge/curve choose X, Y, Z or Selected direction.") from exc
+    except ValueError:
+        if abs(taper)>1e-10 or radius:
+            raise ValueError("Curved boundary normal extrusion requires zero taper and no start fillet.")
+        n=_edge_loop_center_normal(wire,obj,names)
+        axis=-n if reverse else n
+        return (_directional_extrude(wire,axis,length),"Curved boundary extrusion (center normal)",
+                "Open walls; no cap. G1 to source is not enforced.")
+    if radius and abs(taper)<1e-8:raise ValueError("Start fillet requires a nonzero taper angle.")
     axis=-n if reverse else n
     theta=math.radians(taper)
     if abs(theta)<1e-10:

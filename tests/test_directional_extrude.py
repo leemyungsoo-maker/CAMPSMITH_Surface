@@ -2,7 +2,7 @@
 """Spatial curves, trimmed surface holes, cap and persistence regressions."""
 import math,os,tempfile,unittest
 import FreeCAD as A,Part,PartDesign,Sketcher
-from campsmith_surface.extrude import build_extrude,create_extrude,_face_center_normal
+from campsmith_surface.extrude import build_extrude,create_extrude,_face_center_normal,planar_profile_edge_names
 from campsmith_surface.trim_project import create_projection,create_trim,trim_regions
 from campsmith_surface.patch import boundary_chain,free_edge_indices,build_patch
 from campsmith_surface.boundary import make_boundary
@@ -103,8 +103,25 @@ class DirectionalExtrudeTests(unittest.TestCase):
             for point in face.Edges[0].discretize(17):
                 self.assertLess(distance(point,s),1e-4)
                 self.assertLess(distance(point+normal*(-3 if reverse else 3),s),1e-4)
+        # Keep only the body: the same button opening is represented by
+        # the surrounding curved face's inner wire, not a selectable face.
+        body=self.feat("BodyWithHole",max(parts,key=lambda s:s.Area))
+        hole=next(w for w in body.Shape.Wires if not w.isSame(body.Shape.OuterWire))
+        names=["Edge"+str(i+1) for i,e in enumerate(body.Shape.Edges)
+               if any(e.isSame(h) for h in hole.Edges)]
+        self.assertTrue(names)
+        for reverse in (False,True):
+            s,method,_=build_extrude([(body,names)],3,reverse)
+            self.assertTrue(s.isValid());self.assertFalse(s.Solids);self.assertIn("center normal",method)
+            self.assertEqual(len(s.Faces),len(hole.Edges));s.check(True)
+            for e in hole.Edges:
+                for point in e.discretize(17):
+                    self.assertLess(distance(point,s),1e-4)
+                    self.assertLess(distance(point+normal*(-3 if reverse else 3),s),1e-4)
+        with self.assertRaisesRegex(ValueError,"zero taper"):
+            build_extrude([(body,names)],3,taper=5)
         with self.assertRaisesRegex(ValueError,"nonplanar edge/curve"):
-            build_extrude([(trim,[edge_name])],3)
+            build_extrude([(project,[])],3)
         for sub in (face_name,edge_name):
             for reverse in (False,True):
                 s,method,_=build_extrude([(trim,[sub])],3,reverse,direction="Z")
@@ -150,6 +167,49 @@ class DirectionalExtrudeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"unique center normal"):
             build_extrude([(tube,["Face1"])],3)
 
+    def test_curved_hole_chain_and_reverse(self):
+        n=V(math.sqrt(.5),math.sqrt(.5),0)
+        t=V(-n.y,n.x,0)
+        surf=Part.makeCylinder(10,20).Faces[0].Surface.toShape(.15,1.45,0,20)
+        tube=self.feat("CurvedHousing",surf)
+        center=n*15+V(0,0,8)
+        pts=[center+t*x+V(0,0,z) for x,z in ((-2,-2),(2,-2),(2,2),(-2,2))]
+        tool=self.feat("Outline",Part.makePolygon(pts+[pts[0]]))
+        direction=self.feat("Direction",Part.makeLine(V(),-n))
+        projection=create_projection(self.doc,[(tool,[])],[(tube,[])])
+        projection.Direction="Selected";projection.DirectionReference=(direction,["Edge1"])
+        self.doc.recompute();self.assertEqual(projection.StatusMessage,"OK")
+        parts=trim_regions(tube.Shape,"Curves on surface",[(projection,[])],extend=False)
+        self.assertEqual(len(parts),2)
+        patch=min(parts,key=lambda s:s.Area)
+        expected=_face_center_normal(patch)
+        self.assertLess((expected-n).Length,1e-4)
+        housing=max(parts,key=lambda s:s.Area)
+        for flipped in (False,True):
+            f=housing.copy()
+            if flipped:f.reverse()
+            obj=self.feat("HousingWithHole",f)
+            hole=next(w for w in f.Wires if not w.isSame(f.OuterWire))
+            names=["Edge"+str(i+1) for i,e in enumerate(f.Edges) if any(e.isSame(h) for h in hole.Edges)]
+            self.assertEqual(len(names),4)
+            for name in names:self.assertEqual(set(planar_profile_edge_names(obj,name)),set(names))
+            from campsmith_surface.loft import profile_wire
+            incomplete=names[:-1]
+            self.assertIsNone(profile_wire(obj,incomplete).findPlane())
+            with self.assertRaisesRegex(ValueError,"nonplanar edge/curve"):
+                build_extrude([(obj,incomplete)],3)
+            for reverse in (False,True):
+                s,method,_=build_extrude([(obj,names)],3,reverse)
+                self.assertTrue(s.isValid());self.assertEqual(len(s.Faces),4)
+                self.assertIn("center normal",method)
+                shift=expected*(-3 if flipped!=reverse else 3)
+                for e in hole.Edges:
+                    for point in e.discretize(17):
+                        self.assertLess(distance(point,s),1e-4)
+                        self.assertLess(distance(point+shift,s),1e-4)
+                s.check(True)
+                stitched,_,_=stitch_shapes([obj.Shape,s])
+                self.assertTrue(stitched.isValid())
     def test_planar_face_boundary_with_hole(self):
         plane=Part.makePlane(10,10).cut(Part.Face(Part.Wire([Part.makeCircle(2,V(5,5,0))])))
         obj=self.feat("PlanarHole",plane)

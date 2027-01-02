@@ -4,7 +4,7 @@ import FreeCAD as A
 import Part
 from campsmith_surface.boundary import create_boundary, make_boundary
 from campsmith_surface.patch import make_patch, _check_curvature, _check_tangent, _line_ribbon
-from campsmith_surface.edit import create_mirror,create_fillet,fillet_shape
+from campsmith_surface.edit import create_mirror,create_fillet,fillet_shape,_scaled_fillet
 from campsmith_surface.stitch import stitch_shapes
 from campsmith_surface.end_conditions import distance
 V=A.Vector
@@ -70,5 +70,45 @@ class BoundaryEditTests(unittest.TestCase):
         i=next(i+1 for i,e in enumerate(s.Edges) if len(s.ancestorsOfType(e,Part.Face))==2)
         filleted=fillet_shape(s,["Edge"+str(i)],1.)
         self.assertTrue(filleted.isValid());self.assertFalse(filleted.Solids)
+
+    def test_scaled_fillet_preserves_exact_radius_and_source(self):
+        box=Part.makeBox(10,12,15,V(5,-7,9))
+        adjacent=box.ancestorsOfType(box.Edges[0],Part.Face)
+        shell=Part.makeShell(adjacent)
+        for source in (box,shell):
+            edge=next(e for e in source.Edges if e.isSame(box.Edges[0]))
+            tol=source.getTolerance(1)
+            area=source.Area
+            direct=source.copy()
+            i=next(i for i,e in enumerate(source.Edges) if e.isSame(edge))
+            direct=direct.makeFillet(1.25,[direct.Edges[i]])
+            result=_scaled_fillet(source,[edge],1.25,10.)
+            self.assertTrue(result.isValid());result.check(True)
+            self.assertAlmostEqual(result.Area,direct.Area,places=5)
+            self.assertAlmostEqual(result.Volume,direct.Volume,places=5)
+            cylinders=[f.Surface for f in result.Faces if isinstance(f.Surface,Part.Cylinder)]
+            self.assertTrue(cylinders)
+            for cylinder in cylinders:self.assertAlmostEqual(cylinder.Radius,1.25,places=6)
+            self.assertEqual(source.getTolerance(1),tol)
+            self.assertAlmostEqual(source.Area,area,places=8)
+
+    @unittest.skipUnless(os.environ.get("CAMPSMITH_FILLET_TEST_FILE"),
+                         "Optional local user-supplied fillet regression model")
+    def test_user_stitched_toroid_fillet(self):
+        from campsmith_surface.loft import _world_shape
+        doc=A.openDocument(os.environ["CAMPSMITH_FILLET_TEST_FILE"])
+        try:
+            source=_world_shape(doc.CampsmithStitch,"")
+            area=source.Area
+            tolerance=source.getTolerance(1)
+            for radius in (3.,4.,5.,6.,8.,10.):
+                result=fillet_shape(source,["Edge11"],radius)
+                self.assertTrue(result.isValid());result.check(True)
+                self.assertEqual(len(result.Shells),1)
+                self.assertFalse(result.Shells[0].isClosed())
+                self.assertAlmostEqual(source.Area,area,places=8)
+                self.assertEqual(source.getTolerance(1),tolerance)
+        finally:
+            A.closeDocument(doc.Name)
 
 if __name__=="__main__":unittest.main()

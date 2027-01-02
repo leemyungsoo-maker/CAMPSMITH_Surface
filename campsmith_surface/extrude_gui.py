@@ -26,7 +26,7 @@ class ExtrudePanel:
         layout.addWidget(QtWidgets.QLabel("Profile (one face or connected wire)"))
         self.list=QtWidgets.QListWidget();self.list.setMaximumHeight(100);layout.addWidget(self.list)
         self.chain=QtWidgets.QCheckBox("Chain Selection");self.chain.setChecked(chain_preference())
-        self.chain.setToolTip("Normal: connected coplanar edges. Other directions: connected free boundary edges.")
+        self.chain.setToolTip("Normal: connected coplanar edges or a complete hole loop on one surface. Other directions: connected free boundary edges.")
         self.chain.toggled.connect(self.removePreselection);layout.addWidget(self.chain)
         row=QtWidgets.QHBoxLayout()
         for title,fn in (("Add selection",self.add_selection),("Remove",self.remove),("Clear",self.clear)):
@@ -54,7 +54,7 @@ class ExtrudePanel:
         self.radius.setDecimals(3);self.radius.setSuffix(" mm");self.radius.setValue(obj.FilletRadius.Value or 1.)
         grid.addRow("Radius",self.radius)
         layout.addLayout(grid)
-        hint=QtWidgets.QLabel("Faces: boundary walls without caps; Normal uses the face center normal. Planar curves support taper and start fillet. For nonplanar curves choose X/Y/Z or Selected.")
+        hint=QtWidgets.QLabel("Normal uses the center normal of a face or closed hole boundary. Planar curves support taper and start fillet. For other 3D curves choose X/Y/Z or Selected. No caps.")
         hint.setWordWrap(True);layout.addWidget(hint)
         self.status=StatusLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         for control in (self.length,self.taper,self.radius):control.valueChanged.connect(self.refresh)
@@ -189,6 +189,14 @@ class ExtrudePanel:
         self.direction_label.setVisible(mode=="Selected");self.direction_caption.setVisible(mode=="Selected");self.pick_direction.setVisible(mode=="Selected")
         self.direction_label.setText((self.direction_ref[0].Label+" / "+", ".join(n for n in self.direction_ref[1] if n)).rstrip(" /") if self.direction_ref and self.direction_ref[0] else "None")
         taper_allowed=normal and not self.face_profile()
+        if taper_allowed and len(self.refs)==1:
+            source,names=self.refs[0]
+            try:
+                _axis(profile_wire(source,names),source,names)
+            except Exception:
+                # Nonplanar boundaries use one support normal for straight
+                # extrusion only. The solver validates the actual loop.
+                taper_allowed=False
         self.taper.setEnabled(taper_allowed)
         enabled=taper_allowed and abs(self.taper.value())>1e-8
         self.fillet.setEnabled(enabled);self.radius.setEnabled(enabled and self.fillet.isChecked())
@@ -198,17 +206,6 @@ class ExtrudePanel:
         self.obj.FilletRadius=self.radius.value() if enabled and self.fillet.isChecked() else 0.
         ready=bool(self.refs) and (mode!="Selected" or bool(self.direction_ref))
         message="Select a profile and, if needed, an extrusion direction."
-        if ready and normal and len(self.refs)==1:
-            source,names=self.refs[0]
-            try:
-                if not self.face_profile():
-                    try:wire=profile_wire(source,names)
-                    except ValueError:wire=None # let the solver report profile topology errors
-                    if wire is not None:
-                        try:_axis(wire,source,names)
-                        except ValueError:
-                            ready=False;message="Normal needs a planar profile or support. Choose X, Y, Z or Selected direction."
-            except Exception:pass
         recompute_preview(self,ready,message)
         self.valid=self.obj.StatusMessage=="OK" and not self.obj.Shape.isNull()
         self.status.setText(("Preview ready — "+str(len(self.obj.Shape.Faces))+" face(s).\n"+

@@ -2,7 +2,9 @@
 
 Experimental FreeCAD-native parametric surface modelling workbench by CAMPSMITH LAB.
 
-Version 0.15.0 — Preselected geometry is registered automatically on command activation (Loft/Sweep preselection means profiles; path/rails are picked later). Curved-face center-normal Extrude with Reverse direction, partial Unstitch, automatic and manual Offset/Thickness previews with whole-source face display, projected-curve recovery across sewn face seams, Reflection/Zebra selection material handling, and red task-panel error messages.
+Version 0.15.1 — Center-normal Extrude from a closed nonplanar surface boundary, Fillet and Full Round normalization of reversed filled-offset solids, and an exact-radius, uniformly scaled numerical retry for Constant Radius Fillet. Recovered fillets must pass BRep and BOP checks at the original scale.
+
+Previous 0.15.0 — Preselected geometry is registered automatically on command activation (Loft/Sweep preselection means profiles; path/rails are picked later). Curved-face center-normal Extrude with Reverse direction, partial Unstitch, automatic and manual Offset/Thickness previews with whole-source face display, projected-curve recovery across sewn face seams, Reflection/Zebra selection material handling, and red task-panel error messages.
 
 Previous 0.14.0 — Exact Wrap Curve for cylindrical and normal straight-extruded surfaces, independently selectable Loft sections on the same source object, unified input selection, B-spline trimming and face/edge extrusion improvements, closed-path Sweep improvements, independent Offset and Thickness panels, separate Geometry Check and Copy actions, and refreshed command icons.
 
@@ -465,11 +467,16 @@ excluding periodic seams) into open walls without caps. On a curved face,
 Normal uses the oriented surface normal at the closest point to the trimmed
 face's area centroid. The whole boundary translates along this one direction
 (useful for buttons on curved housings). Reverse direction flips that axis.
-If the center normal is ambiguous, choose X/Y/Z or Selected direction.
-Taper and start fillet require a curve/edge profile rather than direct
-face selection. In **Normal** mode Chain Selection expands only
-connected edges on the picked profile plane (and only free boundary edges
-of a surface). An open curved end of a surface selects that planar end,
+For a trimmed curved opening, select its complete inner boundary instead:
+Normal temporarily reconstructs the bounded region on its single adjacent
+support face and uses its center normal, without filling or modifying the
+source. Chain Selection expands a complete inner loop even if nonplanar.
+Only unambiguous complete boundary loops on one support face are accepted;
+open spatial curves or loops crossing different support faces need X/Y/Z
+or Selected direction. Taper and start fillet require a planar curve/edge
+profile rather than direct face selection or a curved boundary normal.
+Otherwise, in **Normal** mode Chain Selection expands only connected edges
+on the picked profile plane (and only free boundary edges of a surface). An open curved end of a surface selects that planar end,
 not its longitudinal edges or the opposite end. Closed planar slot loops
 still select all their connected edges. If a straight pick has several
 equally plausible planes, only its collinear chain is selected instead of
@@ -479,7 +486,8 @@ for other planar wires a deterministic plane normal is used. A lone straight
 surface edge needs a unique planar adjacent face to determine a plane.
 
 - **Direction**: Normal (default) retains the original planar behavior and
-  supports the center normal of a trimmed curved face.
+  supports the center normal of a trimmed curved face or its complete curved
+  opening boundary.
   X, Y and Z use world axes; Selected uses a straight edge, axis, planar
   face or datum plane. Click Pick direction, then select the support.
   Explicit directions allow nonplanar profiles and expand the connected
@@ -670,6 +678,19 @@ solver tries the two individual exact-radius fillets and combines them. It
 never reduces the radius to leave a narrow flat strip. Use Show source for
 selection to change selected edges after a successful preview. The source can
 be hidden on acceptance and is retained as a linked feature.
+
+Both Fillet modes normalize a valid, reversed single-shell solid wrapper
+when necessary (for example, a filled 3D Offset). The existing shell faces
+and selected edges are retained by topological identity; the original
+feature, geometry, and requested radius remain unchanged. A 2 mm constant
+thickness circular or capsule-shaped offset rim can be fully rounded at
+R1 mm when the adjacent faces permit it.
+
+Constant Radius Fillet retries native numerical failures by uniformly
+enlarging a temporary copy and its requested radius, then restoring the
+original size. Recovered results must pass both BRep and BOP checks and
+preserve the shell/solid type and modeling tolerance. Neither the source
+feature nor the requested radius is altered.
 
 Initial Full Round support is for a single pair of opposite edges with a
 constant radius along them. Narrowing/twisting faces and unsupported complex

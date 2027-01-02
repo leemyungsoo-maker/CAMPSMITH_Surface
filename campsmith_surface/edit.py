@@ -72,9 +72,100 @@ def create_mirror(doc,source=None):
     return obj
 
 
+def _fillet_source(source,names):
+    """Normalize the reversed solid wrapper produced by some filled offsets.
+
+    OCCT can accept that wrapper as valid with positive volume and still
+    construct an invalid fillet from it. Rebuild only the top-level solid
+    from its existing closed shell; do not refine or alter its geometry.
+    Keep the original edge references by topological identity, not index.
+    """
+    if source.ShapeType!="Solid" or source.Orientation!="Reversed" or len(source.Shells)!=1:
+        return source,names
+    if source.Volume<=0 or not source.Shells[0].isClosed() or not source.isValid():
+        return source,names
+    try:
+        solid=Part.makeSolid(source.Shells[0])
+        if (solid.Orientation!="Forward" or not solid.isValid() or
+                abs(solid.Volume-source.Volume)>max(1e-7,source.Volume*1e-9)):
+            return source,names
+        for kind in ("Faces","Edges","Vertexes"):
+            before,after=getattr(source,kind),getattr(solid,kind)
+            if len(before)!=len(after) or not all(
+                    any(a.isEqual(b) if kind=="Faces" else a.isSame(b) for b in after)
+                    for a in before):
+                return source,names
+        mapped=[]
+        for name in names:
+            if not name.startswith("Edge") or not name[4:].isdigit():
+                return source,names
+            i=int(name[4:])-1
+            if not 0<=i<len(source.Edges):
+                return source,names
+            matches=[j+1 for j,e in enumerate(solid.Edges) if e.isSame(source.Edges[i])]
+            if len(matches)!=1:
+                return source,names
+            mapped.append("Edge"+str(matches[0]))
+        return solid,mapped
+    except Exception:
+        return source,names
+
+
+def _valid_fillet(source,result):
+    return (not result.isNull() and result.isValid() and
+            len(result.Solids)==len(source.Solids) and
+            all(s.Volume>0 for s in result.Solids))
+
+
+def _scaled_fillet(source,edges,radius,factor):
+    """Retry in a different numerical scale; restore the exact requested size.
+
+    The native rolling-ball solver can fail at isolated radii on curved
+    stitched shells. Uniform scaling changes its absolute numerical
+    tolerances without changing the geometric problem. Only use a result
+    that passes BRep and BOP checks after restoration.
+    """
+    if factor<=1:
+        raise ValueError("Fillet retry requires an enlarged calculation scale.")
+    if len(source.Shells)!=1:
+        raise ValueError("Scaled fillet requires one connected shell or solid.")
+    working=source.copy()
+    working.scale(factor)
+    if (not working.isValid() or len(working.Faces)!=len(source.Faces)
+            or len(working.Edges)!=len(source.Edges)
+            or len(working.Solids)!=len(source.Solids)):
+        raise ValueError("Scaling did not preserve the source topology.")
+    selected=[]
+    for edge in edges:
+        indices=[i for i,e in enumerate(source.Edges) if e.isSame(edge)]
+        if len(indices)!=1:
+            raise ValueError("Cannot identify the original fillet edge.")
+        candidate=working.Edges[indices[0]]
+        tol=max(1e-6,edge.Length*factor*1e-8)
+        if (abs(candidate.Length-edge.Length*factor)>tol
+                or (candidate.CenterOfMass-edge.CenterOfMass*factor).Length>tol
+                or len(working.ancestorsOfType(candidate,Part.Face))!=2
+                or len(candidate.Vertexes)!=len(edge.Vertexes)
+                or not all(any((v.Point*factor-w.Point).Length<=tol
+                               for w in candidate.Vertexes) for v in edge.Vertexes)):
+            raise ValueError("Scaling did not preserve the selected fillet edge.")
+        selected.append(candidate)
+    result=working.makeFillet(radius*factor,selected)
+    if not _valid_fillet(working,result):
+        raise ValueError("Scaled fillet calculation did not create valid geometry.")
+    result.scale(1./factor)
+    if (not _valid_fillet(source,result) or len(result.Shells)!=len(source.Shells)
+            or result.Shells[0].isClosed()!=source.Shells[0].isClosed()
+            or result.getTolerance(1)>max(1e-4,source.getTolerance(1))):
+        raise ValueError("Scaled fillet did not preserve the original topology or tolerance.")
+    result.check(True)
+    return result
+
+
 def fillet_shape(source,names,radius):
     if not source.Faces or not source.isValid():raise ValueError("Select a valid surface or solid.")
     if radius<=0 or not names:raise ValueError("Select edges and enter a positive radius.")
+    source,names=_fillet_source(source,names)
     edges=[]
     for name in names:
         if not name.startswith("Edge") or not name[4:].isdigit():raise ValueError("Fillet requires edges.")
@@ -83,10 +174,20 @@ def fillet_shape(source,names,radius):
         edge=source.Edges[i]
         if len(source.ancestorsOfType(edge,Part.Face))!=2:raise ValueError("Edge fillet requires two adjoining faces.")
         if not any(edge.isSame(e) for e in edges):edges.append(edge)
-    result=source.makeFillet(radius,edges)
-    if result.isNull() or not result.isValid() or len(result.Solids)!=len(source.Solids):
-        raise ValueError("Could not create a valid fillet at this radius.")
-    return result
+    try:
+        # OCCT can alter the input tolerances even when construction fails.
+        # Keep the original source pristine for the numerical-scale retries.
+        working=source.copy()
+        indices=[next(i for i,g in enumerate(source.Edges) if g.isSame(e)) for e in edges]
+        result=working.makeFillet(radius,[working.Edges[i] for i in indices])
+        if _valid_fillet(source,result):return result
+    except Exception:
+        pass
+    # Retry the identical radius, never clamp it or accept a failed BOP check.
+    for factor in (10.,4.):
+        try:return _scaled_fillet(source,edges,radius,factor)
+        except Exception:pass
+    raise ValueError("Could not create a valid fillet at this radius.")
 
 
 class SurfaceFillet:
@@ -121,7 +222,8 @@ class SurfaceFillet:
             source=_world_shape(ref[0],"")
             if str(obj.Mode)=="Full Round":
                 from .full_round import full_round_shape
-                shape,radius=full_round_shape(source,ref[1])
+                source,names=_fillet_source(source,ref[1])
+                shape,radius=full_round_shape(source,names)
                 obj.Shape=shape;obj.ComputedRadius=radius
             else:
                 obj.Shape=fillet_shape(source,ref[1],obj.Radius.Value)
